@@ -42,36 +42,23 @@ For a Maven-only build:
 mvn -B verify
 ```
 
-## Try it
+## Query your data
 
-The CLI script builds the reactor and assembles the application classpath.
-
-```bash
-# Execute both languages over a CSV graph view.
-bash scripts/demo.sh lake-demo
-
-# Execute and compare native graph query strategies.
-bash scripts/demo.sh benchmark-demo 10000
-bash scripts/demo.sh benchmark-graph
-
-# Inspect supported query lowering.
-bash scripts/demo.sh parse 'SELECT ?s WHERE { ?s <urn:knows> ?o }'
-bash scripts/demo.sh parse-cypher 'MATCH (a:Person)-[r:KNOWS]->(b) RETURN a.name AS name, r, b'
-```
-
-Query a local CSV directly:
+The source-tree launcher builds the reactor and assembles the application classpath.
+Supply an existing CSV or Parquet file; no sample dataset is created or loaded.
 
 ```bash
-printf 'id,name\n1,Ada\n2,Bob\n' > /tmp/people.csv
+bash scripts/euphorya.sh query-file /path/to/data.csv sparql \
+  'SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 100'
 
-bash scripts/demo.sh query-file /tmp/people.csv sparql \
-  'SELECT ?name WHERE { ?s <urn:euphorya:lake:file/rows/column/name> ?name }'
-
-bash scripts/demo.sh query-file /tmp/people.csv cypher \
-  'MATCH (n:rows) RETURN n.name AS name'
+bash scripts/euphorya.sh query-file /path/to/data.csv cypher \
+  'MATCH (n:rows) RETURN n LIMIT 100'
 ```
 
-The `query-csv` command is an alias for `query-file`. Additional workload commands include `benchmark-reuse`, `benchmark-distinct`, and `benchmark-projection`. Their operation counts describe specific fixtures; they do not establish production throughput or latency.
+The `query-csv` command is an alias for `query-file`. Missing or invalid sources
+fail explicitly. Synthetic graph and lake workloads live under `src/test` and
+are excluded from the application artifact. The production CLI exposes `serve`,
+`query-file`, `query-csv`, `parse`, and `parse-cypher`.
 
 ## Run the web.rya endpoint profile
 
@@ -79,11 +66,11 @@ Start the endpoints on `127.0.0.1:8080`:
 
 ```bash
 # Native RDF, durable across restarts (omit store.path for ephemeral memory):
-bash scripts/demo.sh serve --store.path=euphorya.mv.db
+bash scripts/euphorya.sh serve --store.path=euphorya.mv.db
 # Alternatively, query an external source without importing it (read-only):
-bash scripts/demo.sh serve --file=people.csv
+bash scripts/euphorya.sh serve --file=/path/to/data.csv
 # Or select a deployment properties file and override its port:
-bash scripts/demo.sh serve --config environment.properties --port=9090
+bash scripts/euphorya.sh serve --config environment.properties --port=9090
 ```
 
 The default context and query parameters follow Apache Rya's [web controller](https://github.com/apache/rya/blob/master/web/web.rya/src/main/java/org/apache/cloud/rdf/web/sail/RdfController.java) and [deployment configuration](https://github.com/apache/rya/blob/master/web/web.rya/src/main/webapp/WEB-INF/spring/spring-root-accumulo.xml). This is an explicit compatibility subset. It preserves the legacy query/load paths and adds configurable graph-store and update paths; it does not emulate every Rya service or backend.
@@ -171,7 +158,7 @@ Active queries, worker count, pending tasks, request bytes and buffered response
 Discover a file once, register it, and query either graph view:
 
 ```java
-var path = Path.of("people.csv");
+var path = Path.of("/path/to/data.csv");
 var budget = new QueryBudget(
     64L << 20, 0, Instant.now().plusSeconds(30), () -> false);
 
@@ -364,7 +351,7 @@ Unsupported constructs fail explicitly. SPARQL and Cypher retain their own ident
 
 ## Verification
 
-The latest local verification passed **377 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
+The latest local verification passed **386 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
 
 - 28 W3C basic SPARQL cases.
 - Five selected openCypher M23 scenarios.

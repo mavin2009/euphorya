@@ -41,6 +41,17 @@ def closure(module):
 
 
 errors = []
+# Synthetic workload code and data must never enter production artifacts.
+for module in LAYERS:
+    main = ROOT / ("euphorya-" + module) / "src/main"
+    for pattern in ("**/*.csv", "**/*.parquet"):
+        for fixture in main.glob(pattern):
+            errors.append(f"{module}: dataset fixture in production sources: {fixture.relative_to(ROOT)}")
+for package in ("demo", "benchmark"):
+    path = ROOT / "euphorya-cli/src/main/java/io/euphorya/cli" / package
+    if path.exists():
+        errors.append(f"cli: synthetic {package} workloads belong in src/test")
+
 grammar = ROOT / "euphorya-cypher/src/main/antlr4/io/euphorya/cypher/parser/Cypher.g4"
 if hashlib.sha256(grammar.read_bytes()).hexdigest() != "044d58feaccb263f2ec75f181f0f3153e8715b5013fc691d21da22592a58d62a":
     errors.append("Vendored openCypher grammar changed: review profile, provenance and conformance before updating pin")
