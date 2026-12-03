@@ -46,6 +46,7 @@ public final class ObservedTableSnapshot extends AbstractTableSnapshot {
         super.check();
         if (inconsistent) throw new IllegalStateException("Source cardinality changed inside a pinned snapshot");
     }
+    @Override public java.util.Optional<io.euphorya.source.DataVersion> dataVersion() { check(); return delegate.dataVersion(); }
     @Override public String version() { check(); return snapshot; }
     @Override public PlanningVersion planningVersion() {
         check();

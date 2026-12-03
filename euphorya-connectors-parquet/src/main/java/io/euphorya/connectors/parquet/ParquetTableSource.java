@@ -76,6 +76,7 @@ public final class ParquetTableSource implements TableSource {
     public Snapshot open(QueryBudget budget) {budget.check();unchanged();return new SnapshotImpl();}
     private final class SnapshotImpl extends AbstractTableSnapshot {
         SnapshotImpl(){super(ParquetTableSource.this.schema);}
+        public Optional<DataVersion> dataVersion(){check();unchanged();return Optional.of(DataVersion.snapshot(version()));}
         public Consistency consistency(){return Consistency.FILE_GENERATION_CHECKED;}
         public String version(){return file+":"+generation.fileKey()+":"+generation.size()+":"+generation.lastModifiedTime();}
         public long estimatedRows(){check();return footer.getBlocks().stream().mapToLong(b->b.getRowCount()).sum();}

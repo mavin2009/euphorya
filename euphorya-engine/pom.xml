@@ -7,6 +7,7 @@
   </parent>
   <artifactId>euphorya-engine</artifactId>
   <dependencies>
+    <dependency><groupId>io.euphorya</groupId><artifactId>euphorya-graph-memory</artifactId><version>${project.version}</version><scope>test</scope></dependency>
     <dependency>
       <groupId>io.euphorya</groupId><artifactId>euphorya-rdf-memory</artifactId><version>${project.version}</version><scope>test</scope>
     </dependency>

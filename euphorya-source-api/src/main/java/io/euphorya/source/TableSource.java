@@ -56,6 +56,8 @@ public interface TableSource {
     Snapshot open(QueryBudget budget);
     interface Snapshot extends AutoCloseable {
         String version();
+        /** Validate liveness/generation before returning a reusable source-local data identity. */
+        default Optional<DataVersion> dataVersion() { return Optional.empty(); }
         /** Metadata-only revision; publication/fallback may change it without changing source data. */
         default PlanningVersion planningVersion() { return PlanningVersion.snapshot(version()); }
         Consistency consistency();

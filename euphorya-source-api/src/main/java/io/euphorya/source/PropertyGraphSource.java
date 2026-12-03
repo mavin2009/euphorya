@@ -18,6 +18,10 @@ public interface PropertyGraphSource {
     }
     String name();
     String version();
+    /** Verified data identity for result reuse; unlike planningVersion this may check file metadata.
+     * Default is fail-closed: implementing a scan alone does not authorize caching its results.
+     */
+    default java.util.Optional<DataVersion> dataVersion(java.util.List<io.euphorya.algebra.PropertyPattern> patterns) { return java.util.Optional.empty(); }
     /** Metadata-only plan identity; override when access capabilities or estimates change. */
     default PlanningVersion planningVersion() { return PlanningVersion.snapshot(version()); }
     /** Track seed, relationship and endpoint sources for all possible planning orientations.

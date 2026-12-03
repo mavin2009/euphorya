@@ -39,6 +39,7 @@ public final class MemoryRdfDataset implements RdfDataset {
         scopedCounts = counts(q -> new PredicateScope(q.graph(), q.predicate()));
         predicateCounts = counts(Quad::predicate);
     }
+    public Optional<DataVersion> dataVersion(List<LogicalPlan.Match> patterns) { return Optional.of(DataVersion.snapshot(version)); }
     public String name() { return name; }
     public String version() { return version; }
     public int size() { return quads.size(); }

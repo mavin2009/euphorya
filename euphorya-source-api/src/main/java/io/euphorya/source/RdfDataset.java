@@ -4,6 +4,10 @@ import io.euphorya.algebra.LogicalPlan;
 public interface RdfDataset {
     String name();
     String version();
+    /** Verified data identity for result reuse; unlike planningVersion this may check file metadata.
+     * Default is fail-closed: implementing a scan alone does not authorize caching its results.
+     */
+    default java.util.Optional<DataVersion> dataVersion(java.util.List<LogicalPlan.Match> patterns) { return java.util.Optional.empty(); }
     /** Metadata-only plan identity; override when access capabilities or estimates change. */
     default PlanningVersion planningVersion() { return PlanningVersion.snapshot(version()); }
     /** Conservative dependency version for every pattern the query can read, including OPTIONAL.

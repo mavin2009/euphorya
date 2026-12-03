@@ -28,7 +28,7 @@ PACKAGES = {
     "io.euphorya.source": "source-api",
     **{"io.euphorya." + x: x for x in ["model", "algebra", "connectors", "planner", "runtime", "sparql", "cypher", "engine", "server", "cli"]},
 }
-TEST_DEPS = {"rdf-store": {"storage-mvstore"},"server": {"rdf-memory"},"engine": {"rdf-memory"}, "integration-tests": {"storage-mvstore", "storage-rocksdb", "connectors-parquet"}, "conformance": {"engine", "rdf-memory", "graph-memory"}}
+TEST_DEPS = {"rdf-store": {"storage-mvstore"},"server": {"rdf-memory"},"engine": {"rdf-memory", "graph-memory"}, "integration-tests": {"storage-mvstore", "storage-rocksdb", "connectors-parquet"}, "conformance": {"engine", "rdf-memory", "graph-memory"}}
 EXTERNAL = {"rdf-io": {"org.eclipse.rdf4j:rdf4j-rio-" + name for name in ("ntriples", "nquads", "turtle", "trig", "rdfxml")},"connectors-parquet": {"org.apache.parquet:parquet-hadoop", "org.apache.hadoop:hadoop-common", "org.apache.hadoop:hadoop-mapreduce-client-core"},"storage-rocksdb": {"org.rocksdb:rocksdbjni"},"connectors": {"org.apache.commons:commons-csv"},"storage-mvstore": {"com.h2database:h2-mvstore"}, "sparql": {"org.eclipse.rdf4j:rdf4j-queryparser-sparql"}, "cypher": {"org.antlr:antlr4-runtime"}}
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 

@@ -15,6 +15,32 @@ public record QueryTemplate(ParsedQuery parsed, List<LogicalPlan.Match> rdfPatte
         graphPatterns = List.copyOf(graphPatterns);
     }
 
+    public java.util.Set<String> outputVariables() { return variables(parsed.plan()); }
+    private static java.util.Set<String> variables(LogicalPlan plan) {
+        return switch (plan) {
+            case LogicalPlan.Project p -> java.util.Set.copyOf(p.variables());
+            case LogicalPlan.GraphProject p -> p.items().stream().map(LogicalPlan.GraphProjection::name).collect(java.util.stream.Collectors.toUnmodifiableSet());
+            case LogicalPlan.Distinct d -> variables(d.input());
+            case LogicalPlan.Slice s -> variables(s.input());
+            case LogicalPlan.Join j -> union(variables(j.left()), variables(j.right()));
+            case LogicalPlan.LeftJoin j -> union(variables(j.left()), variables(j.right()));
+            case LogicalPlan.Match m -> {
+                var names = new java.util.HashSet<String>();
+                for (var slot : List.of(m.subject(),m.predicate(),m.object())) if (slot instanceof io.euphorya.algebra.Slot.Variable v) names.add(v.name());
+                if (m.graph() instanceof io.euphorya.algebra.GraphScope.Named n && n.name() instanceof io.euphorya.algebra.Slot.Variable v) names.add(v.name());
+                yield java.util.Set.copyOf(names);
+            }
+            case LogicalPlan.PropertyMatch p -> {
+                var names = new java.util.HashSet<String>();p.pattern().nodes().forEach(n -> names.add(n.variable()));
+                p.pattern().relationships().forEach(r -> r.variable().ifPresent(names::add));yield java.util.Set.copyOf(names);
+            }
+            case LogicalPlan.Unit ignored -> java.util.Set.of();
+        };
+    }
+    private static java.util.Set<String> union(java.util.Set<String> left, java.util.Set<String> right) {
+        var result = new java.util.HashSet<>(left);result.addAll(right);return java.util.Set.copyOf(result);
+    }
+
     public static QueryTemplate of(ParsedQuery parsed) {
         var rdf = new ArrayList<LogicalPlan.Match>();
         var graph = new ArrayList<PropertyPattern>();

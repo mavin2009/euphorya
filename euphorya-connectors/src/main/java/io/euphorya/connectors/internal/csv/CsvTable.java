@@ -64,6 +64,7 @@ final class CsvTable implements TableSource {
                 }
                 index = building; headers = names; info = index == null ? IndexInfo.none() : index.info();
             }
+            public Optional<DataVersion> dataVersion() { unchanged(); return Optional.of(DataVersion.snapshot(version())); }
             public Consistency consistency() { return Consistency.FILE_GENERATION_CHECKED; }
             public String version() { return file + ":" + pinned.fileKey() + ":" + pinned.size() + ":" + pinned.lastModifiedTime(); }
             public PlanningVersion planningVersion() {

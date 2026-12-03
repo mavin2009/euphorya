@@ -33,6 +33,11 @@ public final class VirtualPropertyGraph implements PropertyGraphSource {
         return new PlanningVersion(version, 0, planningSources.stream().map(TableSource.Snapshot::planningVersion).toList());
     }
     public PlanningVersion planningVersion(List<PropertyPattern> patterns) {
+        var selected = selected(patterns);
+        return new PlanningVersion(version, 0, planningSources.stream().filter(selected::contains)
+                .map(TableSource.Snapshot::planningVersion).toList());
+    }
+    private Set<TableSource.Snapshot> selected(List<PropertyPattern> patterns) {
         var selected = Collections.newSetFromMap(new IdentityHashMap<TableSource.Snapshot, Boolean>());
         for (var pattern : patterns) {
             var labels = new LinkedHashMap<String, Set<String>>();
@@ -48,8 +53,14 @@ public final class VirtualPropertyGraph implements PropertyGraphSource {
                 selected.add(table(nodes.get(edge.end().nodeMappingId())));
             }
         }
-        return new PlanningVersion(version, 0, planningSources.stream().filter(selected::contains)
-                .map(TableSource.Snapshot::planningVersion).toList());
+        return selected;
+    }
+    public Optional<DataVersion> dataVersion(List<PropertyPattern> patterns) {
+        var dependencies = new ArrayList<DataVersion>(); var selected = selected(patterns);
+        for (var table : planningSources) if (selected.contains(table)) {
+            var value = table.dataVersion(); if (value.isEmpty()) return Optional.empty(); dependencies.add(value.get());
+        }
+        return Optional.of(new DataVersion(version, dependencies));
     }
     public long estimateNodes(Set<String> labels){return nodes.values().stream().filter(n->n.labels().containsAll(labels)).mapToLong(n->table(n).estimatedRows()).sum();}
     private GraphValue.EntityId id(String mapping,List<String> columns,Map<String,GraphValue> row){return new GraphValue.EntityId(name,MappingValues.local(mapping,MappingValues.keys(columns,row)));}

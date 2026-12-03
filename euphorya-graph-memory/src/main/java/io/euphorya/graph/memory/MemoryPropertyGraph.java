@@ -19,6 +19,7 @@ public final class MemoryPropertyGraph implements PropertyGraphSource {
         nodes=Collections.unmodifiableMap(nodeMap);labels=freeze(labelMap);outgoing=freeze(out);incoming=freeze(in);
     }
     private static <K,V> Map<K,List<V>> freeze(Map<K,List<V>> input){input.replaceAll((k,v)->List.copyOf(v));return Map.copyOf(input);}
+    public Optional<DataVersion> dataVersion(List<io.euphorya.algebra.PropertyPattern> patterns) { return Optional.of(DataVersion.snapshot(version)); }
     public String name(){return name;}public String version(){return version;}
     private Collection<Node> candidates(Set<String> required){Collection<Node> result=nodes.values();for(String label:required){var found=labels.getOrDefault(label,List.of());if(found.size()<result.size())result=found;}return result;}
     public long estimateNodes(Set<String> required){return candidates(required).size();}

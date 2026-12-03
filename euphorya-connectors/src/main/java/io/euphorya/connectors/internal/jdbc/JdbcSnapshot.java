@@ -23,6 +23,12 @@ final class JdbcSnapshot extends TableSnapshotBase {
         statements = new JdbcStatementPool(connection, options.maxStatements(), options.reuseStatements());
     }
     public TableSource.Consistency consistency() { return TableSource.Consistency.SOURCE_TRANSACTION; }
+    public Optional<DataVersion> dataVersion() {
+        check();
+        try { if (connection.isClosed() || connection.getAutoCommit()) throw new IllegalStateException("JDBC snapshot transaction is no longer active"); }
+        catch (SQLException failure) { throw new IllegalStateException("Cannot validate JDBC snapshot", failure); }
+        return Optional.of(DataVersion.snapshot(version));
+    }
     public String version() { return version; }
     private String quoted(String name) { return quote + name + quote; }
 

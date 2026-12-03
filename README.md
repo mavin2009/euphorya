@@ -16,6 +16,7 @@ The engine owns its algebra, cost-based planner, and execution runtime. Language
 - **Bounded source probes:** correlated table batches, JDBC combined reads with parameter/SQL limits, and exact scalar fallback for CSV and Parquet.
 - **Adaptive metadata:** completed source scans can correct cardinality estimates; new indexes refresh affected plans while unrelated queries keep their cached plans.
 - **Bounded preparation:** shared compilation limits for both languages, a finite queue, coordination of identical requests, cancellation-aware waiting, and pressure/work counters.
+- **Materialized query reuse:** complete SPARQL/Cypher result bags, lazy equality indexes, verified snapshot freshness, bounded build admission, and accounting that includes open leases.
 - **Controlled retention:** independent syntax and physical-plan caches with entry limits, estimated-byte limits, oversized-query bypass, and observable eviction counters.
 - **Storage choice:** a pure-Java MVStore default and an optional RocksDB JNI provider behind a shared ordered-key/value contract.
 - **Configurable HTTP access:** a `web.rya` profile on port 8080 with SELECT, atomic RDF loads/data updates, graph reads/replacement/deletion, and opt-in graph-local RDFS inference.
@@ -233,6 +234,7 @@ flowchart TD
     App --> Engine
     Engine --> Frontends[SPARQL / Cypher syntax adapters]
     Engine --> Runtime[Language-specific streaming execution]
+    Engine --> Results[Bounded materialized results / lazy postings]
     Runtime --> Planner[Cost-based planning]
     Planner --> Sources[Source interfaces and metadata]
     App --> Federation[Virtual RDF / property-graph mappings]
@@ -257,10 +259,68 @@ Seven Maven layer aggregators organize twenty-two implementation and verificatio
 | Sources | `source-api`, `rdf-memory`, `rdf-store`, `graph-memory`, `federation` | Source/mutation contracts, native snapshots, RDF persistence, virtual graph mappings |
 | Adapters | `connectors`, `connectors-parquet`, `rdf-io`, `sparql`, `cypher` | Source readers and isolated query/RDF syntax dependencies |
 | Query | `planner`, `runtime` | Physical planning, streaming operators, resource accounting |
-| Application | `engine`, `server`, `cli` | Composition, HTTP endpoints, preparation, execution APIs, examples |
+| Application | `engine`, `server`, `cli` | Composition, HTTP endpoints, preparation, bounded materialization, execution APIs |
 | Verification | `integration-tests`, `conformance` | End-to-end contracts and compatibility evidence |
 
 Each module exposes focused entry points and keeps implementation details in named internal packages. Automated checks enforce dependency boundaries, package layout, and ownership of internal imports. The native RDF codec uses the storage contract; CLI composition selects MVStore. Durable property-graph codecs and disk-based RDF indexes remain separate milestones.
+
+## Materialized queries across datasets
+
+`EuphoryaEngine.materialize(request, cache, budget)` executes a supported query once and retains its complete result for repeated lookups. It works over the same federated views as streaming execution: a SPARQL join can combine native RDF, CSV, Parquet and JDBC relations; supported Cypher patterns can follow mapped relationships across source tables. Registration and graph mappings remain metadata. Only the requested query result is materialized, with no import of external tables into native storage.
+
+Keep the source session and cache alive while serving lookups. For example, with `registration` containing CSV `people`, SQL `locations` and Parquet `scores`:
+
+```java
+var query = QueryRequest.sparql("""
+    SELECT ?id ?name ?score WHERE {
+      ?p <urn:lake:csv/people/column/id> ?id .
+      ?p <urn:lake:csv/people/column/name> ?name .
+      ?l <urn:lake:sql/locations/column/ID> ?id .
+      ?s <urn:lake:parquet/scores/column/id> ?id .
+      ?s <urn:lake:parquet/scores/column/score> ?score
+    }
+    """, "urn:lake:");
+try (var cache = new MaterializedQueryCache();
+     var session = registration.open(budget)) {
+    var engine = new EuphoryaEngine(session.rdf("default", nativeDataset),
+                                   session.graph("default"));
+    try (var result = engine.materialize(query, cache, budget)) {
+        var id = new Term.Literal("p7",
+            new Term.Iri("http://www.w3.org/2001/XMLSchema#string"), Optional.empty());
+        try (var matches = result.lookup(Map.of("id", id), budget)) {
+            matches.forEachRemaining(System.out::println);
+        }
+    }
+    // The completed result is reused while its source snapshot remains valid.
+    try (var reused = engine.materialize(query, cache, budget)) {
+        System.out.println(reused.rowCount());
+    }
+    System.out.println(cache.stats());
+}
+```
+
+Use `QueryRequest.cypher(...)` with the same API. Lookup keys retain their language types (`Term` for RDF, `GraphValue` for Cypher). Lookups filter the **final projected result**, after DISTINCT/offset/LIMIT; they do not push a new WHERE condition ahead of those operations. Duplicate rows retain multiplicity, SPARQL unbound variables never match a supplied value, and explicit Cypher null remains distinct. A `MaterializedResult` also implements `ScanSource` for composition with the planner/runtime's existing scan contract.
+
+The first lookup builds a posting index only for a requested column; later lookups choose the smallest available posting and check all supplied keys exactly. If an index cannot fit, the same materialized rows are scanned with cancellation checks. Empty results retain their projected variable names. Concurrent requests for the same query/data version coordinate one build; execution stays on the owning caller thread so source thread confinement is preserved.
+
+Default `MaterializationPolicy` limits:
+
+| Control | Default |
+|---|---|
+| Total estimated retained/reserved cache memory | 16 MiB |
+| One result, including its indexes | 4 MiB / 10,000 rows |
+| Cached entries | 32 |
+| Lazy indexes per result | 2, at most 1 MiB each |
+| Concurrent builds / waiting callers | 2 / 32 |
+| Retention | Five minutes; expiration is checked on acquisition |
+
+Pass a custom policy to `new MaterializedQueryCache(policy)`. Builders reserve their allowance before reading sources. Rows, keys, posting indexes, active builds and leased entries share the total cache accounting. LRU eviction releases unleased entries; `clear()` invalidates pending publication but keeps existing leases charged until closed. Close results and their cursors promptly. Oversized results and exhausted build/memory capacity throw `MaterializationCapacityException` before any partial result is published; use a smaller projection/LIMIT or ordinary streaming `engine.query(...)`. Cache accounting uses conservative estimates, separate from source indexes, driver buffers, per-query operator memory and JVM RSS.
+
+`DataVersion` deliberately differs from `PlanningVersion`: publishing a source index or improving a cardinality estimate does not invalidate a complete result. CSV/Parquet verify the pinned file generation before reuse; JDBC results stay inside their source transaction; immutable native snapshots retain their identity. Changing data, closing a source session, or requesting a new snapshot prevents reuse of the old result. Custom sources decline materialization by default until they implement the verified data-version contract. Retention time is a memory policy, never permission to serve stale data.
+
+This release exposes explicit, in-process materialization through the Java API. Reuse is scoped to the originating graph view and its live snapshots; the HTTP request-per-session profile does not yet share these materializations across requests. Persistent named views, automatic subquery substitution, incremental refresh, spill and distributed/global snapshot coordination remain future work. GeoParquet still requires its geometry adapter, and existing SPARQL/Cypher language limits apply.
+
+Verification includes a four-source native/CSV/JDBC/Parquet join followed by 1,000 lookups with **zero additional source scans**, plus a Cypher relationship across CSV and JDBC. The pinned 471-event USGS fixture exercises both languages: **2,000 lookups, two builds, two indexes, 2,000 examined result rows and 915,718 estimated retained bytes**. These are correctness and work-count checks, not production latency or throughput claims.
 
 ## Query preparation and resource limits
 
@@ -300,7 +360,7 @@ Unsupported constructs fail explicitly. SPARQL and Cypher retain their own ident
 
 ## Verification
 
-The latest local verification passed **350 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
+The latest local verification passed **367 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
 
 - 28 W3C basic SPARQL cases.
 - Five selected openCypher M23 scenarios.

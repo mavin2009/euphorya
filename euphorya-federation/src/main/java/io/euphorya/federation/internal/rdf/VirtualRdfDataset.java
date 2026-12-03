@@ -46,13 +46,27 @@ public final class VirtualRdfDataset implements RdfDataset {
         return !(requested instanceof Slot.Constant constant) || constant.equals(mapped.name());
     }
     public PlanningVersion planningVersion(List<LogicalPlan.Match> patterns) {
-        var selected = Collections.newSetFromMap(new IdentityHashMap<TableSource.Snapshot, Boolean>());
-        for (var branch : branches)
-            if (patterns.stream().anyMatch(pattern -> contributes(branch, pattern))) selected.add(branch.table());
+        var selected = selected(patterns);
         var dependencies = new ArrayList<PlanningVersion>();
         planningSources.stream().filter(selected::contains).forEach(table -> dependencies.add(table.planningVersion()));
         if (nativeDataset != null && !patterns.isEmpty()) dependencies.add(nativeDataset.planningVersion(patterns));
         return new PlanningVersion(version, 0, dependencies);
+    }
+    private Set<TableSource.Snapshot> selected(List<LogicalPlan.Match> patterns) {
+        var selected = Collections.newSetFromMap(new IdentityHashMap<TableSource.Snapshot, Boolean>());
+        for (var branch : branches)
+            if (patterns.stream().anyMatch(pattern -> contributes(branch, pattern))) selected.add(branch.table());
+        return selected;
+    }
+    public Optional<DataVersion> dataVersion(List<LogicalPlan.Match> patterns) {
+        var dependencies = new ArrayList<DataVersion>(); var selected = selected(patterns);
+        for (var table : planningSources) if (selected.contains(table)) {
+            var value = table.dataVersion(); if (value.isEmpty()) return Optional.empty(); dependencies.add(value.get());
+        }
+        if (nativeDataset != null && !patterns.isEmpty()) {
+            var value = nativeDataset.dataVersion(patterns); if (value.isEmpty()) return Optional.empty(); dependencies.add(value.get());
+        }
+        return Optional.of(new DataVersion(version, dependencies));
     }
     public ScanSource source(LogicalPlan.Match pattern) {
         var selected=branches.stream().filter(b -> contributes(b, pattern)).toList();

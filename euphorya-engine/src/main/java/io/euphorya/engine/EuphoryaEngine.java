@@ -173,6 +173,27 @@ public final class EuphoryaEngine {
         });
         budget.check(); return result;
     }
+    /** Explicit complete-result materialization; oversize/busy builds fail without publishing partial rows.
+     * Reuse is scoped to verified source data versions, independent of adaptive planning metadata.
+     */
+    public MaterializedResult materialize(QueryRequest request, MaterializedQueryCache results, QueryBudget budget) {
+        budget.check();
+        if (request.text().length() > 65_536) throw new IllegalArgumentException("Query text exceeds 65536 characters");
+        var syntax = template(request, budget);
+        java.util.function.Supplier<java.util.Optional<io.euphorya.source.DataVersion>> identity;
+        if (request.language() == QueryLanguage.SPARQL_11) {
+            if (dataset == null || !request.graph().equals(dataset.name())) throw new IllegalArgumentException("Unknown RDF dataset");
+            identity = () -> dataset.dataVersion(syntax.rdfPatterns());
+        } else {
+            if (graph == null || !request.graph().equals(graph.name())) throw new IllegalArgumentException("Unknown property graph");
+            identity = () -> graph.dataVersion(syntax.graphPatterns());
+        }
+        var version = identity.get().orElseThrow(() -> new UnsupportedOperationException("Source cannot verify result freshness"));
+        Runnable validate = () -> {
+            if (!java.util.Optional.of(version).equals(identity.get())) throw new IllegalStateException("Source data changed; rematerialize the query");
+        };
+        return results.acquire(request, version, syntax.outputVariables(), () -> query(request, budget), validate, budget);
+    }
     public QueryExecution query(QueryRequest request, QueryBudget budget) {
         if(request.language()==QueryLanguage.OPENCYPHER_9)return prepareCypher(request,budget).execute(budget);
         return prepare(request, budget).execute(budget);
