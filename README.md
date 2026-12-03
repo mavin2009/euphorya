@@ -169,7 +169,7 @@ The latest local verification passed **279 Java tests and nine Python gate tests
 - 600 generated SPARQL queries compared with Jena under optimized and baseline configurations.
 - Explicit rejection boundaries, source failure/cleanup probes, storage recovery smoke tests, and concurrent cache tests.
 
-This is partial compatibility evidence. Full standards conformance, independent certification, production latency distributions, and distributed-scale performance remain release goals. GitHub Actions runs the same verification script on pushes and pull requests.
+This is partial compatibility evidence. Full standards conformance, independent certification, production latency distributions, and distributed-scale performance remain release goals. Run verification locally when needed with `bash scripts/verify-certification.sh`; no GitHub Actions workflow runs automatically.
 
 ## Provenance and third-party notices
 
