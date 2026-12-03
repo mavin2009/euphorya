@@ -30,6 +30,10 @@ class SparqlFrontendTest {
         assertInstanceOf(LogicalPlan.Match.class,optional.left());
         assertInstanceOf(LogicalPlan.LeftJoin.class,optional.right());
     }
+    @Test void malformedInputAndValidUpdatesHaveDistinctPublicFailures() {
+        assertThrows(IllegalArgumentException.class, () -> frontend.parse("SELECT WHERE {", "urn:base:"));
+        assertThrows(UnsupportedOperationException.class, () -> frontend.parse("INSERT DATA {<urn:s> <urn:p> <urn:o>}", "urn:base:"));
+    }
     @Test void unsupportedSemanticsAreNeverSilentlyIgnored() {
         for (String query : java.util.List.of(
                 "SELECT * WHERE { ?s <urn:p> ?o OPTIONAL { ?s <urn:q> ?x FILTER(?x = 1) } }",

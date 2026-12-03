@@ -13,7 +13,8 @@ LAYERS = {
     "runtime": ["planner"], "sparql": ["algebra"], "cypher": ["algebra"],
     "engine": ["runtime", "sparql", "cypher"],
     "graph-memory": ["source-api"], "federation": ["source-api"],
-    "cli": ["engine", "storage-mvstore", "connectors", "rdf-memory", "graph-memory", "federation"],
+    "server": ["engine"],
+    "cli": ["server", "engine", "storage-mvstore", "connectors", "rdf-memory", "graph-memory", "federation"],
     "conformance": [],
     "integration-tests": ["engine", "connectors", "federation", "graph-memory", "rdf-memory"],
 }
@@ -23,9 +24,9 @@ PACKAGES = {
     "io.euphorya.graph.memory": "graph-memory", "io.euphorya.federation": "federation",
     "io.euphorya.storage.rocksdb": "storage-rocksdb", "io.euphorya.storage.mvstore": "storage-mvstore", "io.euphorya.storage": "storage-api",
     "io.euphorya.source": "source-api",
-    **{"io.euphorya." + x: x for x in ["model", "algebra", "connectors", "planner", "runtime", "sparql", "cypher", "engine", "cli"]},
+    **{"io.euphorya." + x: x for x in ["model", "algebra", "connectors", "planner", "runtime", "sparql", "cypher", "engine", "server", "cli"]},
 }
-TEST_DEPS = {"engine": {"rdf-memory"}, "integration-tests": {"storage-mvstore", "storage-rocksdb", "connectors-parquet"}, "conformance": {"engine", "rdf-memory", "graph-memory"}}
+TEST_DEPS = {"server": {"rdf-memory"},"engine": {"rdf-memory"}, "integration-tests": {"storage-mvstore", "storage-rocksdb", "connectors-parquet"}, "conformance": {"engine", "rdf-memory", "graph-memory"}}
 EXTERNAL = {"connectors-parquet": {"org.apache.parquet:parquet-hadoop", "org.apache.hadoop:hadoop-common", "org.apache.hadoop:hadoop-mapreduce-client-core"},"storage-rocksdb": {"org.rocksdb:rocksdbjni"},"connectors": {"org.apache.commons:commons-csv"},"storage-mvstore": {"com.h2database:h2-mvstore"}, "sparql": {"org.eclipse.rdf4j:rdf4j-queryparser-sparql"}, "cypher": {"org.antlr:antlr4-runtime"}}
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 

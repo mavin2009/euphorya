@@ -32,3 +32,6 @@ Thumbs.db
 !.env.example
 *.pem
 *.key
+
+# Deployment properties may contain legacy credentials.
+/environment.properties

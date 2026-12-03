@@ -1,0 +1,91 @@
+package io.euphorya.server;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+
+/** Configurable web.rya read endpoint profile. No legacy backend setting is silently ignored. */
+public record ServerConfiguration(String host, int port, String contextPath, String queryPath, String formPath,
+        String loadPath, int timeoutSeconds, long memoryBytes, int maxRequestBytes, int maxResponseBytes,
+        int maxConcurrentQueries, boolean displayQueryPlan, String baseIri, String sourceFile,
+        String sourceId, String sourceRelation, long discoveryBytes) {
+    private static final Set<String> KEYS = Set.of("server.host", "server.port", "server.context-path",
+            "server.query-path", "server.form-path", "server.load-path", "query.timeout-seconds", "query.memory-bytes",
+            "server.max-request-bytes", "server.max-response-bytes", "server.max-concurrent-queries",
+            "rya.displayqueryplan", "source.namespace", "source.file", "source.id", "source.relation", "source.discovery-bytes");
+    public ServerConfiguration {
+        if (host == null || host.isBlank()) throw new IllegalArgumentException("server.host is required");
+        range(port, 0, 65535, "server.port");
+        if ("/".equals(contextPath)) contextPath = "";
+        path(contextPath, true); path(queryPath, false); path(formPath, false); path(loadPath, false);
+        if (Set.of(queryPath, formPath, loadPath).size() != 3) throw new IllegalArgumentException("Endpoint paths must differ");
+        range(timeoutSeconds, 1, 86400, "query.timeout-seconds");
+        range(memoryBytes, 1, 1L << 40, "query.memory-bytes");
+        range(maxRequestBytes, 1, 16L << 20, "server.max-request-bytes");
+        range(maxResponseBytes, 1, 256L << 20, "server.max-response-bytes");
+        range(maxConcurrentQueries, 1, 256, "server.max-concurrent-queries");
+        range(discoveryBytes, 1, 1L << 40, "source.discovery-bytes");
+        if (!java.net.URI.create(baseIri).isAbsolute()) throw new IllegalArgumentException("source.namespace must be absolute");
+        Objects.requireNonNull(sourceFile);
+        if (sourceId == null || sourceId.isBlank() || sourceRelation == null || sourceRelation.isBlank())
+            throw new IllegalArgumentException("Source id and relation are required");
+    }
+    private static void range(long value, long min, long max, String key) {
+        if (value < min || value > max) throw new IllegalArgumentException("Invalid " + key);
+    }
+    private static void path(String value, boolean context) {
+        if (context && "".equals(value)) return;
+        if (value == null || !value.matches("/[A-Za-z0-9._/-]+") || value.endsWith("/")
+                || Arrays.stream(value.split("/", -1)).skip(1).anyMatch(p -> p.isEmpty() || p.equals(".") || p.equals("..")))
+            throw new IllegalArgumentException("Invalid endpoint/context path");
+    }
+    public String queryEndpoint() { return contextPath + queryPath; }
+    public String formEndpoint() { return contextPath + formPath; }
+    public String loadEndpoint() { return contextPath + loadPath; }
+    public static ServerConfiguration defaults() { return from(new Properties()); }
+    public static ServerConfiguration from(Properties properties) {
+        for (String key : properties.stringPropertyNames()) if (!KEYS.contains(key)) {
+            if (key.startsWith("instance.") || key.startsWith("mongo.") || key.startsWith("sc.") || key.startsWith("rya."))
+                throw new IllegalArgumentException("Unsupported legacy backend/security setting: " + key
+                        + "; configure an Euphorya source instead. Legacy storage and visibility semantics are not emulated.");
+            throw new IllegalArgumentException("Unknown configuration key: " + key);
+        }
+        String display = properties.getProperty("rya.displayqueryplan", "false");
+        if (!display.equalsIgnoreCase("true") && !display.equalsIgnoreCase("false"))
+            throw new IllegalArgumentException("rya.displayqueryplan must be true or false");
+        return new ServerConfiguration(properties.getProperty("server.host", "127.0.0.1"),
+                (int)number(properties,"server.port",8080), properties.getProperty("server.context-path", "/web.rya"),
+                properties.getProperty("server.query-path", "/queryrdf"), properties.getProperty("server.form-path", "/sparqlQuery.jsp"),
+                properties.getProperty("server.load-path", "/loadrdf"), (int)number(properties,"query.timeout-seconds",120),
+                number(properties,"query.memory-bytes",64L<<20), (int)number(properties,"server.max-request-bytes",1L<<20),
+                (int)number(properties,"server.max-response-bytes",8L<<20), (int)number(properties,"server.max-concurrent-queries",16),
+                Boolean.parseBoolean(display), properties.getProperty("source.namespace", "urn:euphorya:lake:"),
+                properties.getProperty("source.file", ""), properties.getProperty("source.id", "file"),
+                properties.getProperty("source.relation", "rows"), number(properties,"source.discovery-bytes",16L<<20));
+    }
+    private static long number(Properties p, String key, long fallback) {
+        try {
+            long value = Long.parseLong(p.getProperty(key, Long.toString(fallback)));
+            if (value < 0 || (!key.endsWith("bytes") && value > Integer.MAX_VALUE)) throw new NumberFormatException();
+            if ((key.equals("server.max-request-bytes") || key.equals("server.max-response-bytes")) && value > Integer.MAX_VALUE)
+                throw new NumberFormatException();
+            return value;
+        } catch (NumberFormatException failure) { throw new IllegalArgumentException("Invalid numeric setting: " + key); }
+    }
+    /** Defaults < classpath environment.properties < file < environment < JVM properties < CLI overrides. */
+    public static ServerConfiguration load(Path file, Map<String,String> environment, Properties system,
+                                           Properties overrides, ClassLoader loader) throws IOException {
+        var p = new Properties();
+        try (var stream = loader.getResourceAsStream("environment.properties")) {
+            if (stream != null) p.load(new InputStreamReader(stream, StandardCharsets.UTF_8));
+        }
+        if (file != null) try (var reader = Files.newBufferedReader(file)) { p.load(reader); }
+        for (String key : KEYS) {
+            String envKey = "EUPHORYA_" + key.toUpperCase(Locale.ROOT).replace('.', '_').replace('-', '_');
+            if (environment.containsKey(envKey)) p.setProperty(key, environment.get(envKey));
+            if (system.containsKey(key)) p.setProperty(key, system.getProperty(key));
+        }
+        p.putAll(overrides); return from(p);
+    }
+}

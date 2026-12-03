@@ -1,0 +1,74 @@
+package io.euphorya.cli.command;
+
+import io.euphorya.engine.EuphoryaEngine;
+import io.euphorya.federation.AutoCatalog;
+import io.euphorya.rdf.memory.MemoryRdfDataset;
+import io.euphorya.server.*;
+import io.euphorya.source.*;
+import java.net.URI;
+import java.nio.file.*;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.CountDownLatch;
+
+/** Local web.rya launch profile; every request owns its thread-confined source session. */
+public final class Serve {
+    private Serve() {}
+    public static void run(String[] args) throws Exception {
+        String configured = System.getProperty("euphorya.config", System.getenv("EUPHORYA_CONFIG"));
+        Path file = configured == null ? (Files.exists(Path.of("environment.properties")) ? Path.of("environment.properties") : null) : Path.of(configured);
+        var overrides = new Properties();
+        for (int i = 1; i < args.length; i++) {
+            if (args[i].equals("--config") && i + 1 < args.length) { file = Path.of(args[++i]); continue; }
+            if (!args[i].startsWith("--") || !args[i].contains("="))
+                throw new IllegalArgumentException("Use --config <file> or --key=value");
+            var option = args[i].substring(2).split("=", 2);
+            if (option[0].equals("config")) { file = Path.of(option[1]); continue; }
+            String key = switch (option[0]) {
+                case "host" -> "server.host"; case "port" -> "server.port";
+                case "context-path" -> "server.context-path"; case "file" -> "source.file";
+                default -> option[0];
+            };
+            if (overrides.putIfAbsent(key, option[1]) != null) throw new IllegalArgumentException("Duplicate setting: " + key);
+        }
+        var config = ServerConfiguration.load(file, System.getenv(), System.getProperties(), overrides, Serve.class.getClassLoader());
+        try (var server = start(config)) {
+            var stopped = new CountDownLatch(1);
+            var hook = new Thread(() -> { server.close(); stopped.countDown(); }, "euphorya-server-shutdown");
+            Runtime.getRuntime().addShutdownHook(hook);
+            System.out.println("SPARQL endpoint: " + new URI("http", null, config.host(), server.address().getPort(), config.queryEndpoint(), null, null));
+            try { stopped.await(); }
+            finally { try { Runtime.getRuntime().removeShutdownHook(hook); } catch (IllegalStateException shutdown) { /* JVM shutdown owns the hook. */ } }
+        }
+    }
+    public static RyaHttpServer start(ServerConfiguration config) throws Exception {
+        RyaHttpServer.Sessions factory;
+        if (config.sourceFile().isBlank()) {
+            var data = new MemoryRdfDataset("default", List.of());
+            factory = budget -> new RyaHttpServer.Session() {
+                final EuphoryaEngine engine = new EuphoryaEngine(data);
+                public EuphoryaEngine engine() { return engine; }
+                public void close() {}
+            };
+        } else {
+            var path = Path.of(config.sourceFile()).toAbsolutePath().normalize();
+            var discovery = new QueryBudget(config.memoryBytes(), 0, Instant.now().plusSeconds(config.timeoutSeconds()), () -> false);
+            var discovered = TableFiles.discover(path, config.discoveryBytes(), discovery);
+            var registration = AutoCatalog.builder(config.baseIri(), "default")
+                    .add(new SourceSpec(config.sourceId(), discovered.kind(), path.toUri(), Map.of()), config.sourceRelation(), discovered.table()).build();
+            factory = budget -> {
+                var session = registration.open(budget);
+                try {
+                    var engine = new EuphoryaEngine(session.rdf("default", null), session.graph("default"));
+                    return new RyaHttpServer.Session() {
+                        public EuphoryaEngine engine() { return engine; }
+                        public void close() { session.close(); }
+                    };
+                } catch (RuntimeException failure) { session.close(); throw failure; }
+            };
+        }
+        var server = new RyaHttpServer(config, factory);
+        try { server.start(); return server; }
+        catch (RuntimeException failure) { server.close(); throw failure; }
+    }
+}

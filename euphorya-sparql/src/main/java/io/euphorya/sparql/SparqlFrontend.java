@@ -11,7 +11,9 @@ import io.euphorya.model.Term;
 import org.eclipse.rdf4j.model.*;
 import org.eclipse.rdf4j.query.algebra.*;
 import org.eclipse.rdf4j.query.parser.ParsedTupleQuery;
-import org.eclipse.rdf4j.query.parser.sparql.SPARQLParser;
+import org.eclipse.rdf4j.query.parser.QueryParserUtil;
+import org.eclipse.rdf4j.query.parser.ParsedOperation;
+import org.eclipse.rdf4j.query.MalformedQueryException;
 
 /** Library syntax parser; lowering and all subsequent semantics belong to Euphorya. */
 public final class SparqlFrontend implements QueryFrontend {
@@ -21,8 +23,10 @@ public final class SparqlFrontend implements QueryFrontend {
         return new ParsedQuery(language(), request.graph(), parse(request.text(), request.baseIri().orElse(null)));
     }
     public LogicalPlan parse(String sparql, String baseIri) {
-        var parsed = new SPARQLParser().parseQuery(sparql, baseIri);
-        if (!(parsed instanceof ParsedTupleQuery)) throw unsupported("Only SELECT lowering exists in this scaffold");
+        ParsedOperation operation;
+        try { operation = QueryParserUtil.parseOperation(org.eclipse.rdf4j.query.QueryLanguage.SPARQL, sparql, baseIri); }
+        catch (MalformedQueryException failure) { throw new IllegalArgumentException("Malformed SPARQL query", failure); }
+        if (!(operation instanceof ParsedTupleQuery parsed)) throw unsupported("Only SELECT queries are supported");
         if (parsed.getDataset() != null) throw unsupported("FROM/FROM NAMED dataset lowering");
         return new io.euphorya.sparql.internal.lowering.SparqlLowering().lower(parsed.getTupleExpr());
     }

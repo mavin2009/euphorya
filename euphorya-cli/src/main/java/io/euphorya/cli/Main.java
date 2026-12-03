@@ -1,5 +1,6 @@
 package io.euphorya.cli;
 import io.euphorya.cli.command.FileQuery;
+import io.euphorya.cli.command.Serve;
 import io.euphorya.cli.demo.GraphAndLakeDemo;
 import io.euphorya.cli.benchmark.QueryBenchmark;
 
@@ -13,7 +14,9 @@ import java.util.Set;
 public final class Main {
     private Main() {}
     public static void main(String[] args) throws Exception {
-        if (args.length == 4 && (args[0].equals("query-csv") || args[0].equals("query-file"))) {
+        if (args.length >= 1 && args[0].equals("serve")) {
+            Serve.run(args);
+        } else if (args.length == 4 && (args[0].equals("query-csv") || args[0].equals("query-file"))) {
             FileQuery.run(args[1], args[2], args[3]);
         } else if ((args.length == 1 || args.length == 2) && args[0].equals("benchmark-demo")) {
             QueryBenchmark.run(args.length == 2 ? Integer.parseInt(args[1]) : 10_000);
@@ -41,7 +44,7 @@ public final class Main {
             System.out.println("Illustrative metadata only; no sources are read or queried.");
             System.out.print(Explain.text(new CostPlanner().plan(List.of(people, active, locations), 64L << 20)));
         } else {
-            throw new IllegalArgumentException("Usage: query-file (or query-csv) <file> <sparql|cypher> '<query>' | benchmark-demo [people] | benchmark-reuse | benchmark-distinct | benchmark-projection | benchmark-graph | lake-demo | explain-demo | parse 'SELECT ...' | parse-cypher 'MATCH ... RETURN ...'");
+            throw new IllegalArgumentException("Usage: serve [--config file] [--port=8080] [--file=data.csv] [--key=value] | query-file (or query-csv) <file> <sparql|cypher> '<query>' | benchmark-demo [people] | benchmark-reuse | benchmark-distinct | benchmark-projection | benchmark-graph | lake-demo | explain-demo | parse 'SELECT ...' | parse-cypher 'MATCH ... RETURN ...'");
         }
     }
 }

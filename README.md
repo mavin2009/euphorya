@@ -18,6 +18,7 @@ The engine owns its algebra, cost-based planner, and execution runtime. Language
 - **Bounded preparation:** shared compilation limits for both languages, a finite queue, coordination of identical requests, cancellation-aware waiting, and pressure/work counters.
 - **Controlled retention:** independent syntax and physical-plan caches with entry limits, estimated-byte limits, oversized-query bypass, and observable eviction counters.
 - **Storage choice:** a pure-Java MVStore default and an optional RocksDB JNI provider behind a shared ordered-key/value contract.
+- **Configurable HTTP reads:** a `web.rya` profile on port 8080, legacy query/form paths, XML/JSON results, and bounded request execution.
 - **Executable verification:** end-to-end source/lifecycle tests, pinned standards fixtures, independent Jena comparisons, and module-boundary checks.
 
 ## Build
@@ -70,6 +71,63 @@ bash scripts/demo.sh query-file /tmp/people.csv cypher \
 ```
 
 The `query-csv` command is an alias for `query-file`. Additional workload commands include `benchmark-reuse`, `benchmark-distinct`, and `benchmark-projection`. Their operation counts describe specific fixtures; they do not establish production throughput or latency.
+
+## Run the web.rya read profile
+
+Start the query endpoint and form on `127.0.0.1:8080`:
+
+```bash
+bash scripts/demo.sh serve --file=people.csv
+# Or select a deployment properties file and override its port:
+bash scripts/demo.sh serve --config environment.properties --port=9090
+```
+
+The default context and query parameters follow Apache Rya's [web controller](https://github.com/apache/rya/blob/master/web/web.rya/src/main/java/org/apache/cloud/rdf/web/sail/RdfController.java) and [deployment configuration](https://github.com/apache/rya/blob/master/web/web.rya/src/main/webapp/WEB-INF/spring/spring-root-accumulo.xml). This is a **read compatibility profile**, not a complete Rya replacement protocol.
+
+| Default endpoint | Behavior |
+|---|---|
+| `GET /web.rya/sparqlQuery.jsp` | Query form, served directly without a JSP container |
+| `GET /web.rya/queryrdf?query=...` | Supported SPARQL SELECT queries; XML by default |
+| `POST /web.rya/queryrdf` | Form-encoded `query` or a raw `application/sparql-query` body |
+| `POST /web.rya/loadrdf` | Explicit `501`: RDF writes are not implemented |
+
+`query.resultformat=json` selects SPARQL Results JSON; `xml` selects SPARQL Results XML. Accept negotiation also supports their standard media types. Duplicate parameters, unknown parameters and malformed queries are rejected. Updates, ASK/CONSTRUCT, inference, authorization/visibility options, JSONP and `nullout` are unsupported; requests cannot silently enable these semantics. Cypher remains available through the CLI and Java APIs; this HTTP profile exposes SPARQL reads.
+
+```bash
+curl --get http://127.0.0.1:8080/web.rya/queryrdf \
+  --data-urlencode 'query=SELECT ?name WHERE { ?s <urn:euphorya:lake:file/rows/column/name> ?name }' \
+  --data-urlencode 'query.resultformat=json'
+```
+
+Create `environment.properties` locally (it is ignored by Git):
+
+```properties
+server.host=127.0.0.1
+server.port=8080
+server.context-path=/web.rya
+server.query-path=/queryrdf
+server.form-path=/sparqlQuery.jsp
+server.load-path=/loadrdf
+query.timeout-seconds=120
+query.memory-bytes=67108864
+server.max-request-bytes=1048576
+server.max-response-bytes=8388608
+server.max-concurrent-queries=16
+rya.displayqueryplan=false
+source.file=people.csv
+source.namespace=urn:euphorya:lake:
+source.id=file
+source.relation=rows
+source.discovery-bytes=16777216
+```
+
+Precedence is defaults, classpath `environment.properties`, deployment file, environment variables, JVM properties, then CLI overrides. The deployment file is `--config`, `-Deuphorya.config`, or `EUPHORYA_CONFIG`, otherwise an existing working-directory `environment.properties`. Environment names use `EUPHORYA_` followed by the uppercase key with dots/hyphens replaced by underscores, such as `EUPHORYA_SERVER_PORT`. JVM properties use the exact key, such as `-Dserver.port=9090`. CLI accepts `--key=value` plus `--host`, `--port`, `--context-path`, and `--file` aliases in `--name=value` form. Empty or `/` context paths mount at the root; port `0` requests an available port.
+
+The `server.*`, `query.*`, and `source.*` settings are Euphorya controls; Rya's port was a servlet-container setting. The legacy `rya.displayqueryplan` key logs physical plans. Accumulo/MongoDB settings (`instance.*`, `mongo.*`, `sc.*`, `rya.tableprefix`, etc.) fail startup with a migration diagnostic rather than being ignored or assigned misleading meanings. Backend passwords are never echoed. Remove those settings and configure an Euphorya source or embed `RyaHttpServer` with a request-scoped `Sessions` factory.
+
+With no `source.file`, the CLI serves an empty in-memory RDF dataset. File discovery happens at startup; restart after changing a discovered file. Every request opens, uses and closes its source session on one worker thread. This preserves source ownership but does not share physical plan caches across requests. The server is HTTP-only with no authentication implementation and defaults to loopback.
+
+Active queries, worker count, pending tasks, request bytes and buffered response bytes are bounded. Saturated handlers return `503`; a full transport task queue can reject a connection before an HTTP response. Deadlines close the exchange and signal cooperative cancellation; a timed-out client may see a closed connection. Results are buffered within the configured cap so errors do not masquerade as truncated successful results; exceeding it returns `507`. Request bodies exceeding their cap return `413`. These transport buffers are separate from the engine's query memory account.
 
 ## Embed a source-backed graph
 
@@ -134,7 +192,9 @@ This source API is executable through the same sessions used by both query langu
 
 ```mermaid
 flowchart TD
-    App[Application / CLI] --> Engine[Engine: dispatch, compilation, plan caches]
+    App[Application / CLI] --> Server[Configurable HTTP read server]
+    Server --> Engine[Engine: dispatch, compilation, plan caches]
+    App --> Engine
     Engine --> Frontends[SPARQL / Cypher syntax adapters]
     Engine --> Runtime[Language-specific streaming execution]
     Runtime --> Planner[Cost-based planning]
@@ -148,7 +208,7 @@ flowchart TD
     Storage[MVStore / optional RocksDB] --> KV[Ordered key/value interface]
 ```
 
-Seven Maven layer aggregators organize nineteen implementation and verification modules:
+Seven Maven layer aggregators organize twenty implementation and verification modules:
 
 | Layer | Modules | Responsibility |
 |---|---|---|
@@ -157,7 +217,7 @@ Seven Maven layer aggregators organize nineteen implementation and verification 
 | Sources | `source-api`, `rdf-memory`, `graph-memory`, `federation` | Read contracts, native indexes, virtual graph mappings |
 | Adapters | `connectors`, `connectors-parquet`, `sparql`, `cypher` | Source readers and isolated parser dependencies |
 | Query | `planner`, `runtime` | Physical planning, streaming operators, resource accounting |
-| Application | `engine`, `cli` | Composition, preparation, execution APIs, examples |
+| Application | `engine`, `server`, `cli` | Composition, HTTP reads, preparation, execution APIs, examples |
 | Verification | `integration-tests`, `conformance` | End-to-end contracts and compatibility evidence |
 
 Each module exposes focused entry points and keeps implementation details in named internal packages. Automated checks enforce dependency boundaries, package layout, and ownership of internal imports. Storage providers currently implement the byte-store layer; durable RDF/property-graph codecs remain a separate milestone.
@@ -200,12 +260,12 @@ Unsupported constructs fail explicitly. SPARQL and Cypher retain their own ident
 
 ## Verification
 
-The latest local verification passed **311 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
+The latest local verification passed **329 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
 
 - 28 W3C basic SPARQL cases.
 - Five selected openCypher M23 scenarios.
 - 600 generated SPARQL queries compared with Jena under optimized and baseline configurations.
-- Explicit rejection boundaries, source failure/cleanup probes, storage recovery smoke tests, concurrent cache tests, compilation saturation/cancellation probes, same-query compilation coordination, and mixed-language concurrent native graph execution.
+- Explicit rejection boundaries, source failure/cleanup probes, storage recovery smoke tests, concurrent cache tests, compilation saturation/cancellation probes, same-query compilation coordination, mixed-language concurrent native graph execution, and HTTP/configuration compatibility tests.
 
 In the controlled compilation test, eight simultaneous identical misses invoke one compiler and reuse its retained result for seven followers while unrelated work progresses. The mixed native-graph fixture executes 64 SPARQL/Cypher queries over 1,000-row graphs with exactly four cached compilation stages (two syntax, two physical), versus 128 stages with caching disabled. These are work-count and correctness checks, not production throughput measurements.
 
