@@ -1,0 +1,163 @@
+package io.euphorya.engine;
+import io.euphorya.engine.internal.compile.SelectCompiler;
+import io.euphorya.engine.internal.compile.QueryTemplate;
+import io.euphorya.engine.internal.cache.PreparedQueryCache;
+import io.euphorya.engine.internal.cache.PlanMetadataWeight;
+
+import io.euphorya.algebra.*;
+import io.euphorya.cypher.CypherFrontend;
+import io.euphorya.model.Binding;
+import io.euphorya.model.QueryRow;
+import io.euphorya.model.CloseableIterator;
+import io.euphorya.sparql.SparqlFrontend;
+import io.euphorya.source.QueryBudget;
+import io.euphorya.planner.PlannerOptions;
+import io.euphorya.source.RdfDataset;
+import io.euphorya.source.PropertyGraphSource;
+import io.euphorya.planner.GraphPlanner;
+import io.euphorya.source.PlanningVersion;
+import io.euphorya.runtime.QueryExecution;
+import io.euphorya.model.Term;
+import java.util.Collection;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+
+/** Language dispatch over source-scoped RDF and property-graph views. */
+public final class EuphoryaEngine {
+    private final Map<QueryLanguage, QueryFrontend> frontends;
+    private final RdfDataset dataset;
+    private final PropertyGraphSource graph;
+    private final PreparedQueryCache<QueryRequest, QueryTemplate> templates;
+    private final PlanCachePolicy cachePolicy;
+    private record SelectKey(QueryRequest request, PlanningVersion version, PlannerOptions options) {}
+    private record CypherKey(QueryRequest request, PlanningVersion version) {}
+    private final PreparedQueryCache<SelectKey, PreparedSelect> cache;
+    private final PreparedQueryCache<CypherKey, PreparedCypher> cypherCache;
+    public EuphoryaEngine() { this(List.of(new SparqlFrontend(), new CypherFrontend())); }
+    public EuphoryaEngine(RdfDataset dataset) { this(List.of(new SparqlFrontend(), new CypherFrontend()), java.util.Objects.requireNonNull(dataset)); }
+    public EuphoryaEngine(Collection<? extends QueryFrontend> implementations) {
+        this(implementations, null);
+    }
+    public EuphoryaEngine(RdfDataset dataset, PropertyGraphSource graph) {
+        this(List.of(new SparqlFrontend(),new CypherFrontend()),dataset,graph);
+    }
+    public EuphoryaEngine(RdfDataset dataset, PropertyGraphSource graph, PlanCachePolicy policy) {
+        this(List.of(new SparqlFrontend(), new CypherFrontend()), dataset, graph, policy);
+    }
+    private EuphoryaEngine(Collection<? extends QueryFrontend> implementations, RdfDataset dataset) { this(implementations,dataset,null); }
+    private EuphoryaEngine(Collection<? extends QueryFrontend> implementations, RdfDataset dataset, PropertyGraphSource graph) {
+        this(implementations, dataset, graph, PlanCachePolicy.defaults());
+    }
+    EuphoryaEngine(Collection<? extends QueryFrontend> implementations, RdfDataset dataset, PropertyGraphSource graph, PlanCachePolicy policy) {
+        cachePolicy = java.util.Objects.requireNonNull(policy);
+        templates = new PreparedQueryCache<>(policy.templates(),
+                (request, template) -> PlanMetadataWeight.template(request, template, policy.templates().maxEntryBytes()));
+        cache = new PreparedQueryCache<>(policy.sparql(),
+                (key, plan) -> PlanMetadataWeight.sparql(key.request(), key.version(), plan, policy.sparql().maxEntryBytes()));
+        cypherCache = new PreparedQueryCache<>(policy.cypher(),
+                (key, plan) -> PlanMetadataWeight.cypher(key.request(), key.version(), plan, policy.cypher().maxEntryBytes()));
+        this.graph=graph;
+        this.dataset = dataset;
+        var registry = new EnumMap<QueryLanguage, QueryFrontend>(QueryLanguage.class);
+        for (var frontend : implementations)
+            if (registry.putIfAbsent(frontend.language(), frontend) != null)
+                throw new IllegalArgumentException("Duplicate frontend for " + frontend.language());
+        frontends = Map.copyOf(registry);
+    }
+    public ParsedQuery parse(QueryRequest request) {
+        var frontend = frontends.get(request.language());
+        if (frontend == null) throw new UnsupportedOperationException("Frontend not installed: " + request.language());
+        return frontend.parse(request);
+    }
+    /** Existing SPARQL convenience API remains source compatible. */
+    public LogicalPlan parse(String query, String baseIri) { return parse(QueryRequest.sparql(query, baseIri)).plan(); }
+    public PreparedSelect prepare(QueryRequest request, QueryBudget budget) {
+        return prepare(request, PlannerOptions.defaults(budget.memoryBytes()), budget);
+    }
+    public PreparedSelect prepare(QueryRequest request, PlannerOptions options, QueryBudget budget) {
+        budget.check();
+        if (request.text().length() > 65_536) throw new IllegalArgumentException("Query text exceeds 65536 characters");
+        if (dataset == null) throw new UnsupportedOperationException("Attach an RDF dataset to execute SELECT");
+        if (options.memoryBytes() > budget.memoryBytes()) throw new IllegalArgumentException("Planner memory exceeds execution budget");
+        var template = template(request, budget);
+        var version = dataset.planningVersion(template.rdfPatterns());
+        var result = cache.get(new SelectKey(request, version, options), () -> {
+            var compiled = new SelectCompiler().compile(template.parsed(), dataset, options, budget);
+            budget.check();
+            requireStablePlanningVersion(version, dataset.planningVersion(template.rdfPatterns()));
+            return compiled;
+        }, () -> {
+            budget.check(); requireStablePlanningVersion(version, dataset.planningVersion(template.rdfPatterns()));
+        });
+        budget.check(); return result;
+    }
+    private QueryTemplate template(QueryRequest request, QueryBudget budget) {
+        var result = templates.get(request, () -> {
+            var parsed = QueryTemplate.of(parse(request));
+            budget.check(); return parsed;
+        }, budget::check);
+        budget.check(); return result;
+    }
+    /** Source-independent parsed syntax; bounded separately from physical plans. */
+    public CacheStats templateCacheStats() {
+        var stats = templates.stats(); return new CacheStats(stats.size(), stats.hits(), stats.misses());
+    }
+    public record CacheStats(int entries, long hits, long misses) {}
+    public CacheStats cacheStats() {
+        var stats = cache.stats(); return new CacheStats(stats.size(), stats.hits(), stats.misses());
+    }
+    /** Cypher plans reuse their immutable source-scoped structure; each execution gets fresh state. */
+    public CacheStats cypherCacheStats() {
+        var stats = cypherCache.stats(); return new CacheStats(stats.size(), stats.hits(), stats.misses());
+    }
+    public enum CacheKind { TEMPLATE, SPARQL, CYPHER }
+    public record CacheRetention(int entries, long estimatedBytes, long peakEstimatedBytes, long evictions,
+                                 long bypasses, long maxBytes, long maxEntryBytes) {}
+    private static CacheRetention retention(PreparedQueryCache.Stats stats, PlanCachePolicy.Limit limit) {
+        return new CacheRetention(stats.size(), stats.estimatedBytes(), stats.peakEstimatedBytes(), stats.evictions(),
+                stats.bypasses(), limit.maxBytes(), limit.maxEntryBytes());
+    }
+    public Map<CacheKind, CacheRetention> cacheRetention() {
+        return Map.of(CacheKind.TEMPLATE, retention(templates.stats(), cachePolicy.templates()),
+                CacheKind.SPARQL, retention(cache.stats(), cachePolicy.sparql()),
+                CacheKind.CYPHER, retention(cypherCache.stats(), cachePolicy.cypher()));
+    }
+    /** Release cached references; caller-held prepared plans remain executable. Counters retain history. */
+    public void clearPlanCaches() { templates.clear(); cache.clear(); cypherCache.clear(); }
+    private static void requireStablePlanningVersion(PlanningVersion expected, PlanningVersion actual) {
+        if (!expected.equals(actual))
+            throw new IllegalStateException("Source planning metadata changed during compilation; retry preparation");
+    }
+    public PreparedCypher prepareCypher(QueryRequest request, QueryBudget budget) {
+        budget.check();
+        if(graph==null)throw new UnsupportedOperationException("Attach a property graph source for Cypher execution");
+        if(request.text().length()>65_536)throw new IllegalArgumentException("Query text exceeds 65536 characters");
+        var template = template(request, budget);
+        var version = graph.planningVersion(template.graphPatterns());
+        var result = cypherCache.get(new CypherKey(request, version), () -> {
+            var plan = new GraphPlanner().plan(template.parsed(), graph);
+            budget.check();
+            requireStablePlanningVersion(version, graph.planningVersion(template.graphPatterns()));
+            return new PreparedCypher(plan, graph);
+        }, () -> {
+            budget.check(); requireStablePlanningVersion(version, graph.planningVersion(template.graphPatterns()));
+        });
+        budget.check(); return result;
+    }
+    public QueryExecution query(QueryRequest request, QueryBudget budget) {
+        if(request.language()==QueryLanguage.OPENCYPHER_9)return prepareCypher(request,budget).execute(budget);
+        return prepare(request, budget).execute(budget);
+    }
+    public CloseableIterator<Binding> query(String query, String baseIri, QueryBudget budget) {
+        var execution = query(QueryRequest.sparql(query, baseIri), budget);
+        return new CloseableIterator<>() {
+            @Override public boolean hasNext() { return execution.hasNext(); }
+            @Override public Binding next() {
+                var terms = new java.util.HashMap<String,Term>();
+                execution.next().values().forEach((k,v) -> terms.put(k,(Term)v)); return new Binding(terms);
+            }
+            @Override public void close() { execution.close(); }
+        };
+    }
+}

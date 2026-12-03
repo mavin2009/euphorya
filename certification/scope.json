@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "certification_status": "not_certified",
+  "profiles": {
+    "sparql-select-optional-v2": {
+      "status": "partial_implementation",
+      "supported": [
+        "SELECT BGP",
+        "RDF term identity",
+        "named-graph triple patterns",
+        "projection",
+        "DISTINCT",
+        "literal LIMIT/OFFSET",
+        "condition-free OPTIONAL, including nested compatibility joins"
+      ],
+      "unsupported": [
+        "FILTER",
+        "UNION",
+        "aggregates",
+        "ordering",
+        "property paths",
+        "FROM/FROM NAMED",
+        "ASK/CONSTRUCT/DESCRIBE",
+        "updates",
+        "SERVICE",
+        "protocol",
+        "OPTIONAL with FILTER conditions"
+      ]
+    },
+    "cypher-node-onehop-v1": {
+      "status": "partial_implementation",
+      "supported": [
+        "one node or one fixed relationship",
+        "named and anonymous nodes",
+        "endpoint labels",
+        "relationship types/directions",
+        "entity identity",
+        "property projection",
+        "DISTINCT",
+        "literal SKIP/LIMIT"
+      ],
+      "unsupported": [
+        "WHERE",
+        "inline property predicates",
+        "multi-hop",
+        "variable-length paths",
+        "WITH",
+        "RETURN *",
+        "aggregates",
+        "ordering",
+        "updates",
+        "procedures",
+        "Bolt"
+      ]
+    }
+  },
+  "suites": {
+    "w3c-basic": {
+      "scope": "all entries in the pinned SPARQL basic manifest, not the entire SPARQL suite",
+      "cases": [
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#base-prefix-1",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#base-prefix-2",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#base-prefix-3",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#base-prefix-4",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#base-prefix-5",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#base-prefix-6",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#list-1",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#list-2",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#list-3",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#list-4",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#quotes-1",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#quotes-2",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#quotes-3",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#quotes-4",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#term-1",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#term-2",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#term-3",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#term-4",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#term-5",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#term-6",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#term-7",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#term-8",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#term-9",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#var-1",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#var-2",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#bgp-no-match",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#spoo-1",
+        "http://www.w3.org/2001/sw/DataAccess/tests/data-r2/basic/manifest#prefix-name-1"
+      ],
+      "expected_unsupported": {}
+    },
+    "opencypher-selected": {
+      "scope": "five explicit M23 scenarios; fixture setup supplied directly; not the full TCK",
+      "cases": [
+        "Match1.feature#1",
+        "Match1.feature#2",
+        "Match1.feature#3",
+        "Match2.feature#1",
+        "Match2.feature#2"
+      ]
+    },
+    "sparql-differential": {
+      "scope": "40 seeds, 15 queries each; Jena oracle; optimizations enabled and disabled",
+      "cases": [
+        "seed-0",
+        "seed-1",
+        "seed-2",
+        "seed-3",
+        "seed-4",
+        "seed-5",
+        "seed-6",
+        "seed-7",
+        "seed-8",
+        "seed-9",
+        "seed-10",
+        "seed-11",
+        "seed-12",
+        "seed-13",
+        "seed-14",
+        "seed-15",
+        "seed-16",
+        "seed-17",
+        "seed-18",
+        "seed-19",
+        "seed-20",
+        "seed-21",
+        "seed-22",
+        "seed-23",
+        "seed-24",
+        "seed-25",
+        "seed-26",
+        "seed-27",
+        "seed-28",
+        "seed-29",
+        "seed-30",
+        "seed-31",
+        "seed-32",
+        "seed-33",
+        "seed-34",
+        "seed-35",
+        "seed-36",
+        "seed-37",
+        "seed-38",
+        "seed-39"
+      ]
+    },
+    "unsupported-boundary": {
+      "scope": "expected unsupported-feature rejection, not standards conformance passes",
+      "cases": [
+        "sparql-filter",
+        "sparql-optional-filter",
+        "sparql-union",
+        "sparql-from",
+        "sparql-ask",
+        "sparql-construct",
+        "sparql-aggregate",
+        "sparql-order",
+        "sparql-path",
+        "sparql-service",
+        "cypher-filter",
+        "cypher-multihop",
+        "cypher-variable-path",
+        "cypher-update",
+        "cypher-with",
+        "cypher-return-star"
+      ]
+    }
+  },
+  "required_test_modules": [
+    "euphorya-model",
+    "euphorya-algebra",
+    "euphorya-source-api",
+    "euphorya-storage-api",
+    "euphorya-storage-mvstore",
+    "euphorya-rdf-memory",
+    "euphorya-connectors",
+    "euphorya-sparql",
+    "euphorya-cypher",
+    "euphorya-planner",
+    "euphorya-runtime",
+    "euphorya-engine",
+    "euphorya-integration-tests",
+    "euphorya-conformance",
+    "euphorya-connectors-parquet"
+  ],
+  "source_profiles": {
+    "csv-adaptive-v1": {
+      "discovery": "full-column type validation; id/*_id preserved as text; bounded distinct hash samples",
+      "indexes": "snapshot-scoped equality postings; demand-built during complete scans; no payload copy",
+      "limits": [
+        "RFC4180 UTF-8 local files",
+        "no persisted indexes or incremental append repair",
+        "thread-confined sessions",
+        "budget fallback to exact scans"
+      ]
+    },
+    "parquet-flat-v1": {
+      "discovery": "footer schema and row-group statistics; no data-row discovery scan",
+      "types": [
+        "signed INT32/INT64",
+        "UTF-8 STRING",
+        "BOOLEAN",
+        "finite FLOAT/DOUBLE"
+      ],
+      "codecs": [
+        "UNCOMPRESSED",
+        "GZIP",
+        "SNAPPY",
+        "ZSTD"
+      ],
+      "access": [
+        "projected columns",
+        "conservative statistics row-group pruning",
+        "exact residual equality"
+      ],
+      "unsupported": [
+        "nested/repeated columns",
+        "decimal/temporal/unsigned logical types",
+        "GeoParquet",
+        "encrypted files",
+        "object-store readers",
+        "page/Bloom/positional index optimization"
+      ]
+    }
+  }
+}

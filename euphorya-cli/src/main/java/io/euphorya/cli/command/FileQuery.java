@@ -1,0 +1,38 @@
+package io.euphorya.cli.command;
+import io.euphorya.cli.*;
+
+import io.euphorya.algebra.QueryRequest;
+import io.euphorya.engine.EuphoryaEngine;
+import io.euphorya.federation.AutoCatalog;
+import io.euphorya.source.*;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Map;
+
+/** Query a discovered local file through automatic mappings and bounded source access. */
+public final class FileQuery {
+    private FileQuery() {}
+    public static void run(String file, String language, String text) {
+        String namespace = "urn:euphorya:lake:";
+        var request = switch (language) {
+            case "sparql" -> QueryRequest.sparql(text, namespace);
+            case "cypher" -> QueryRequest.cypher(text, "default");
+            default -> throw new IllegalArgumentException("Language must be sparql or cypher");
+        };
+        var path = Path.of(file).toAbsolutePath().normalize();
+        var budget = new QueryBudget(64L << 20, 0, Instant.now().plusSeconds(60), () -> false);
+        var discovered=TableFiles.discover(path,16L<<20,budget);var table=discovered.table();
+        var spec = new SourceSpec("file", discovered.kind(), path.toUri(), Map.of());
+        var registration = AutoCatalog.builder(namespace, "default").add(spec, "rows", table).build();
+        try (var session = registration.open(budget)) {
+            var engine = new EuphoryaEngine(session.rdf("default", null), session.graph("default"));
+            System.err.println("source_schema="+table.schema()+" discovery_rows="+table.discoveryRows()+" discovery_bytes="+table.discoveryBytes());
+            try (var result = engine.query(request, budget)) {
+                result.forEachRemaining(System.out::println);
+                System.err.println("source_access="+session.access());
+                System.err.println("source_indexes="+session.indexes());
+                System.err.println("query_metrics=" + result.metrics().counters());
+            }
+        }
+    }
+}

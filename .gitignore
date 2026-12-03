@@ -1,0 +1,34 @@
+# Build outputs and local caches
+**/target/
+**/__pycache__/
+*.py[cod]
+.codemap/
+*.log
+
+# Local documentation; README is the repository guide.
+/docs/
+**/*.md
+!/README.md
+# Preserve upstream license text verbatim for pinned verification inputs.
+!euphorya-conformance/src/test/resources/upstream/w3c/LICENSE.md
+
+# Editors and workspace reports
+.vscode/
+.VSCodeCounter/
+.idea/
+*.iml
+*.code-workspace
+.history/
+
+# Local storage and OS files
+*.mv.db
+*.trace.db
+.DS_Store
+Thumbs.db
+
+# Local credentials and overrides
+.env
+.env.*
+!.env.example
+*.pem
+*.key

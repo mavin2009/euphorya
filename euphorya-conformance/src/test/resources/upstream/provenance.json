@@ -1,0 +1,357 @@
+{
+  "w3c_commit": "c68f23406f98e880073304552177a43836735e63",
+  "opencypher_commit": "007895aff5f33097d67b2e48a0a2babd6bd18590",
+  "opencypher_tag": "1.0.0-M23",
+  "files": [
+    {
+      "path": "opencypher/LICENSE",
+      "url": "https://raw.githubusercontent.com/opencypher/openCypher/007895aff5f33097d67b2e48a0a2babd6bd18590/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "opencypher/Match1.feature",
+      "url": "https://raw.githubusercontent.com/opencypher/openCypher/007895aff5f33097d67b2e48a0a2babd6bd18590/tck/features/clauses/match/Match1.feature",
+      "sha256": "c7df893866c5225bd572a21837ec4f63c4daecbe12451d3c79eb3bbc2cb152b1"
+    },
+    {
+      "path": "opencypher/Match2.feature",
+      "url": "https://raw.githubusercontent.com/opencypher/openCypher/007895aff5f33097d67b2e48a0a2babd6bd18590/tck/features/clauses/match/Match2.feature",
+      "sha256": "247569c326b57f58221febb3822f5f53993376ab401d57f70eb4b307ba061263"
+    },
+    {
+      "path": "opencypher/NOTICE",
+      "url": "https://raw.githubusercontent.com/opencypher/openCypher/007895aff5f33097d67b2e48a0a2babd6bd18590/NOTICE",
+      "sha256": "d2414c27d5b6eecb989678a82e20ae8fe329f2717c5a52d4a8c73036b74ea232"
+    },
+    {
+      "path": "w3c/LICENSE.md",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/LICENSE.md",
+      "sha256": "7fa36904d5d6d32848307af7b22d416b708aaa0b98f5c719b26adb5ed3594b2a"
+    },
+    {
+      "path": "w3c/base-prefix-1.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-1.rq",
+      "sha256": "147609d52ff965c3fcf59d871b4fb6d6a883c1a35df1fb5661f073536872c7ca"
+    },
+    {
+      "path": "w3c/base-prefix-1.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-1.srx",
+      "sha256": "09caa5dd186ab3e5699fd6c34860e3a7d3bd69a9fd8fb6425cae1d2ae8550e83"
+    },
+    {
+      "path": "w3c/base-prefix-2.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-2.rq",
+      "sha256": "c6cf66557da4bc42de27bfedbb806248b1fbaae6727013fb4c5c42c9a9529d79"
+    },
+    {
+      "path": "w3c/base-prefix-2.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-2.srx",
+      "sha256": "c529a31ed2f31050b901038a0aaa5f79226472f00a00922d0dc129db76bf099f"
+    },
+    {
+      "path": "w3c/base-prefix-3.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-3.rq",
+      "sha256": "e3e83e808e8411f8329208c654197897593232e9201ad9052a48a80af0f07886"
+    },
+    {
+      "path": "w3c/base-prefix-3.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-3.srx",
+      "sha256": "6a6da51e8df5b4606013753c2e9a597c990b9ac4e1b02931282ffe5efee8de47"
+    },
+    {
+      "path": "w3c/base-prefix-4.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-4.rq",
+      "sha256": "c22c384c0a47eb9045ca027cd099b0f0ce03208fdf9fd463de603116f208b601"
+    },
+    {
+      "path": "w3c/base-prefix-4.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-4.srx",
+      "sha256": "d1c5e4556262cfa55cb7a971f842e369210503f64b143cab3bde5bf61910747a"
+    },
+    {
+      "path": "w3c/base-prefix-5.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-5.rq",
+      "sha256": "884cae61da51f9a67cdeab6cbaa05bac2842d18e50d56c48e0dd7817b8763a39"
+    },
+    {
+      "path": "w3c/base-prefix-5.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-5.srx",
+      "sha256": "937b39b7eafb61cdf7eff8afe833a45cc7203647271fb8563a165b8b2d5fc82e"
+    },
+    {
+      "path": "w3c/base-prefix-6.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-6.rq",
+      "sha256": "a2df6865513db5b980f4e7b50c5cf447781ae7eb1477e8ef92e085f494cc863c"
+    },
+    {
+      "path": "w3c/base-prefix-6.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/base-prefix-6.srx",
+      "sha256": "03f92c2a5973f578767e3040f8c2b9eb7953a02449840824bbf5e8f65a735adb"
+    },
+    {
+      "path": "w3c/bgp-no-match.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/bgp-no-match.rq",
+      "sha256": "36ba1a5eb117cedb9984c133c693b5849c5afbe997af967019d428006411fa5e"
+    },
+    {
+      "path": "w3c/bgp-no-match.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/bgp-no-match.srx",
+      "sha256": "1e40adf7cb8131bc9a61c674ee88d13d079c31857b214fb3b1aa77ca6eaf0293"
+    },
+    {
+      "path": "w3c/data-1.ttl",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/data-1.ttl",
+      "sha256": "3a9f060aca1dc527c3ede3ecaac1f79956c4d16e98c90ee9d4d3c3adbb4bd5e8"
+    },
+    {
+      "path": "w3c/data-2.ttl",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/data-2.ttl",
+      "sha256": "21653df5554b81f58e0331d578b79575574f57dc24f99f3232629e3c4804a869"
+    },
+    {
+      "path": "w3c/data-3.ttl",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/data-3.ttl",
+      "sha256": "81c017d4a4979d01fd7039236a1e3aafcf2ba2bf8eb7ec4ff529c61ee8d4a700"
+    },
+    {
+      "path": "w3c/data-4.ttl",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/data-4.ttl",
+      "sha256": "c586c78361626fe63fde122865fb0ccda1a21c6c76903bf37d7e9e84ca850305"
+    },
+    {
+      "path": "w3c/data-5.ttl",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/data-5.ttl",
+      "sha256": "a40746ec8572f57993e41a876fe7c1bfd86aadfa0f0ea5b5f78d1afaae32f4e6"
+    },
+    {
+      "path": "w3c/data-6.ttl",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/data-6.ttl",
+      "sha256": "14f36e1c542a051a6306958dafdeeb417d268a834bfaa9f2537d303712f4af20"
+    },
+    {
+      "path": "w3c/data-7.ttl",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/data-7.ttl",
+      "sha256": "d7de6f8ab6b46f0da459b375b8da1da0e0370cf1230d2769cab086e2567406eb"
+    },
+    {
+      "path": "w3c/data-base-relative.ttl",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/data-base-relative.ttl",
+      "sha256": "e84ab887bbd53364ccb6f462116916d3773036a75a5a9125920d6d0d24789f1c"
+    },
+    {
+      "path": "w3c/list-1.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/list-1.rq",
+      "sha256": "aa25b0e4aef0acc475e22d6fba6ba71af9c13caa31e40675d4445e6c8d2b1b95"
+    },
+    {
+      "path": "w3c/list-1.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/list-1.srx",
+      "sha256": "1fc8280db69ae535e97d5c62f00a5e04de67ee7182c448c55e47dd8fcbc3d8be"
+    },
+    {
+      "path": "w3c/list-2.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/list-2.rq",
+      "sha256": "57efce285c86453b22062981cb828d27be2bf6a7142c2a4d44cd7238030137a8"
+    },
+    {
+      "path": "w3c/list-2.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/list-2.srx",
+      "sha256": "96f4b0555044063ccd55c062c5d9bd4358f01234bde8f9c1dd3ca35cac474d0b"
+    },
+    {
+      "path": "w3c/list-3.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/list-3.rq",
+      "sha256": "23e1b681bc94ca9f5daeb2718e7f08ce60bc927137d807b5d0c9e6a60655c672"
+    },
+    {
+      "path": "w3c/list-3.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/list-3.srx",
+      "sha256": "1031c376f22b12c61df3fa1bb74a3dfd6b8029f1a4f1141596225d13f566bf75"
+    },
+    {
+      "path": "w3c/list-4.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/list-4.rq",
+      "sha256": "1cd9580f02983e78224c99a5d86e3e3e450a745cb4be5d5d794bbe8f97592946"
+    },
+    {
+      "path": "w3c/list-4.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/list-4.srx",
+      "sha256": "3ba3551e0c722068bb655125c8b834586ab63af9b70620700cec063c96de3efe"
+    },
+    {
+      "path": "w3c/manifest.ttl",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/manifest.ttl",
+      "sha256": "dd37dbc9f277e9026d3d16327421f7cf2b049bfcee8cf1aab4f32a2cb20bd806"
+    },
+    {
+      "path": "w3c/prefix-name-1.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/prefix-name-1.rq",
+      "sha256": "1f703c140339b8050b6cf26c71597cdcc90885b608aaea2f2be7429af58ee169"
+    },
+    {
+      "path": "w3c/prefix-name-1.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/prefix-name-1.srx",
+      "sha256": "19b898215927b1b873aac325cdce6fb197b4bc60f46de57cf1d11ff166c8f06f"
+    },
+    {
+      "path": "w3c/quotes-1.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/quotes-1.rq",
+      "sha256": "7fb3c8bfed951ed8bc4231226b2f3605c0dd81fec07cfd93fdba17e0f1bba309"
+    },
+    {
+      "path": "w3c/quotes-1.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/quotes-1.srx",
+      "sha256": "5ce033d523c3d0c40006a8020ff6aa261a193da05c918887325082f017fc3371"
+    },
+    {
+      "path": "w3c/quotes-2.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/quotes-2.rq",
+      "sha256": "56e34f3b0585beead9cfa18171707043e498928ada2d2901dff7cfdf6ec5a5bd"
+    },
+    {
+      "path": "w3c/quotes-2.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/quotes-2.srx",
+      "sha256": "5ce033d523c3d0c40006a8020ff6aa261a193da05c918887325082f017fc3371"
+    },
+    {
+      "path": "w3c/quotes-3.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/quotes-3.rq",
+      "sha256": "0be260566dff3aad2c8811c2489e207bdbb9f418d6acb5699c4bcdcd75fe49b9"
+    },
+    {
+      "path": "w3c/quotes-3.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/quotes-3.srx",
+      "sha256": "2604fad31bd36ed7efbd49374040beb44a02079d8f79d425171f0030b3309596"
+    },
+    {
+      "path": "w3c/quotes-4.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/quotes-4.rq",
+      "sha256": "0c875a1d464deafe803f8a6942a79d6a1b3b39248cea6577eeb6ff7180a5092a"
+    },
+    {
+      "path": "w3c/quotes-4.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/quotes-4.srx",
+      "sha256": "2ed7ff117b7147faaa948bb157f74bad38620764e3121bb58af792fcc36cab1f"
+    },
+    {
+      "path": "w3c/spoo-1.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/spoo-1.rq",
+      "sha256": "cdbafb3af77bec4c27017b7f6d5da9030d5fd93867d2e4d0a1de862bf74bf676"
+    },
+    {
+      "path": "w3c/spoo-1.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/spoo-1.srx",
+      "sha256": "697daaf9e8b5c1a5f5535e9d5e375a68cf1ab93707691726338f5e92e49e25a9"
+    },
+    {
+      "path": "w3c/term-1.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-1.rq",
+      "sha256": "1863df14e0b88de064a08131a78188d60af7c88f23d88c27ffec6e502d225aa2"
+    },
+    {
+      "path": "w3c/term-1.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-1.srx",
+      "sha256": "19b898215927b1b873aac325cdce6fb197b4bc60f46de57cf1d11ff166c8f06f"
+    },
+    {
+      "path": "w3c/term-2.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-2.rq",
+      "sha256": "269d3110540a1bed0cd80c537ee217373163bec93cc27318bee490a31fe24d93"
+    },
+    {
+      "path": "w3c/term-2.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-2.srx",
+      "sha256": "334a987443681ceffae475fd31cb7192a16f8dde3b53cc948ab4cb93e36389c6"
+    },
+    {
+      "path": "w3c/term-3.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-3.rq",
+      "sha256": "e84e412313f93e7cd40e05b46143a55df3f358a95fef3eac9192b91fe2e82b5c"
+    },
+    {
+      "path": "w3c/term-3.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-3.srx",
+      "sha256": "962e2db6b4ca34c1c4062c9b8c599e0c25282fdfa8b1d84ab0b926d90b77e1db"
+    },
+    {
+      "path": "w3c/term-4.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-4.rq",
+      "sha256": "fb71fcf3d6affc79437097042ab8f84b80bbeca891a7bba0be01ed20b93cc83c"
+    },
+    {
+      "path": "w3c/term-4.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-4.srx",
+      "sha256": "d9f95348c1809eb26c6bb71490d0144039a789001135dd101914f454b2bd7a93"
+    },
+    {
+      "path": "w3c/term-5.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-5.rq",
+      "sha256": "33c44d03c16f9eda9069165587b767a418859e5eca6a96886e1a4a9a5b11e8bc"
+    },
+    {
+      "path": "w3c/term-5.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-5.srx",
+      "sha256": "d9f95348c1809eb26c6bb71490d0144039a789001135dd101914f454b2bd7a93"
+    },
+    {
+      "path": "w3c/term-6.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-6.rq",
+      "sha256": "8b78c9820efc27a5046df6afc21e001c30a4d0b6cf3e7e210de0f7fc4b3aac7f"
+    },
+    {
+      "path": "w3c/term-6.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-6.srx",
+      "sha256": "07f300e29678f5f7ac61d86bafcdd59cd543717a42df4009fdcdfdcf12e6cce3"
+    },
+    {
+      "path": "w3c/term-7.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-7.rq",
+      "sha256": "86ccf9474f908275a2554a218f3b72aaee77e73b4b6a4061d330996491c20e2a"
+    },
+    {
+      "path": "w3c/term-7.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-7.srx",
+      "sha256": "07f300e29678f5f7ac61d86bafcdd59cd543717a42df4009fdcdfdcf12e6cce3"
+    },
+    {
+      "path": "w3c/term-8.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-8.rq",
+      "sha256": "1396e80934975c86bba833a8fcdb3ea419f8d6ded1d93b182f34904aabc7ac26"
+    },
+    {
+      "path": "w3c/term-8.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-8.srx",
+      "sha256": "29bfe67db1a9e8dec37bfaa8d493e50c0a251f767595d6e9a7d7dde2bf8f6a70"
+    },
+    {
+      "path": "w3c/term-9.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-9.rq",
+      "sha256": "4394849b4cb690365c2db2d9d97076b4016ab6b063d0267b7be6183220690d51"
+    },
+    {
+      "path": "w3c/term-9.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/term-9.srx",
+      "sha256": "8ac4fd3e4d54964338b04f583a89bfcd620989cbaac41c013c8a984eaf542f4a"
+    },
+    {
+      "path": "w3c/var-1.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/var-1.rq",
+      "sha256": "1370585ae0af22279160d67133a67dbf8ab7fb1f881d6aa4db58697ce1c11eec"
+    },
+    {
+      "path": "w3c/var-1.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/var-1.srx",
+      "sha256": "6ceb111a0dc41c08c84b9a651231be2455b7a220ea5c4b3f7677a4011ea24fde"
+    },
+    {
+      "path": "w3c/var-2.rq",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/var-2.rq",
+      "sha256": "44552c8761fbe1b7f93277df57ae51211b47b277d800e9ebab3b3497affc81d9"
+    },
+    {
+      "path": "w3c/var-2.srx",
+      "url": "https://raw.githubusercontent.com/w3c/rdf-tests/c68f23406f98e880073304552177a43836735e63/sparql/sparql10/basic/var-2.srx",
+      "sha256": "6ceb111a0dc41c08c84b9a651231be2455b7a220ea5c4b3f7677a4011ea24fde"
+    }
+  ]
+}

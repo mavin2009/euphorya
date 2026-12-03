@@ -1,0 +1,7 @@
+Euphorya Cypher parser includes Java generated from the unmodified openCypher M23 Cypher.g4 grammar.
+Copyright (c) 2015-2023 "Neo Technology," Network Engine for Objects in Lund AB.
+Created by the collective efforts of the openCypher community; licensed under Apache License 2.0.
+Source: https://s3.amazonaws.com/artifacts.opencypher.org/M23/Cypher.g4
+SHA-256: 044d58feaccb263f2ec75f181f0f3153e8715b5013fc691d21da22592a58d62a
+The grammar's original copyright, license and attribution notice is retained in source.
+Euphorya is an independent partial implementation; no Neo4j or openCypher certification is claimed.

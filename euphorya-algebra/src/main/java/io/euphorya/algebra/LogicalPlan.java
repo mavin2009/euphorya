@@ -1,0 +1,40 @@
+package io.euphorya.algebra;
+
+import java.util.List;
+import java.util.Objects;
+
+/** Shared structural nodes with distinct RDF and property-graph leaves.
+ * Common node shapes do not authorize rewrites across language semantic profiles.
+ */
+public sealed interface LogicalPlan {
+    record PropertyMatch(PropertyPattern pattern) implements LogicalPlan {
+        public PropertyMatch { Objects.requireNonNull(pattern); }
+    }
+    record GraphProject(LogicalPlan input, List<GraphProjection> items) implements LogicalPlan {
+        public GraphProject { Objects.requireNonNull(input); items = List.copyOf(items); }
+    }
+    record GraphProjection(String name, GraphExpression expression) {
+        public GraphProjection { Objects.requireNonNull(name); Objects.requireNonNull(expression); }
+    }
+    record Match(GraphScope graph, Slot subject, Slot predicate, Slot object) implements LogicalPlan {
+        public Match { Objects.requireNonNull(graph); Objects.requireNonNull(subject); Objects.requireNonNull(predicate); Objects.requireNonNull(object); }
+    }
+    record Join(LogicalPlan left, LogicalPlan right) implements LogicalPlan {
+        public Join { Objects.requireNonNull(left); Objects.requireNonNull(right); }
+    }
+    /** SPARQL compatibility left join with an implicit true condition. */
+    record LeftJoin(LogicalPlan left, LogicalPlan right) implements LogicalPlan {
+        public LeftJoin { Objects.requireNonNull(left); Objects.requireNonNull(right); }
+    }
+    record Project(LogicalPlan input, List<String> variables) implements LogicalPlan {
+        public Project { Objects.requireNonNull(input); variables = List.copyOf(variables); }
+    }
+    record Distinct(LogicalPlan input) implements LogicalPlan {
+        public Distinct { Objects.requireNonNull(input); }
+    }
+    record Slice(LogicalPlan input, long offset, long limit) implements LogicalPlan {
+        public Slice { Objects.requireNonNull(input); if (offset < 0 || limit < 0) throw new IllegalArgumentException("Negative slice"); }
+    }
+    /** One empty binding, the join identity. */
+    record Unit() implements LogicalPlan {}
+}

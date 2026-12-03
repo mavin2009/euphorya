@@ -1,0 +1,6 @@
+# Target query, not executable by the scaffold. Graph mapping expansion and
+# execution arrive in the plan; file and SQL data remain at their sources.
+SELECT ?name ?order WHERE {
+  GRAPH <urn:graph:people> { ?person <urn:name> ?name }
+  GRAPH <urn:graph:orders> { ?order <urn:customer> ?person }
+}

@@ -1,0 +1,100 @@
+package io.euphorya.planner;
+
+import org.junit.jupiter.api.Test;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class CostPlannerTest {
+    private Relation relation(String id, double rows, String... vars) {
+        var ndv = new HashMap<String,Double>(); for (String v : vars) ndv.put(v, rows);
+        return new Relation(id, Set.of(vars), List.of(new Relation.AccessPath(id, rows, rows, 64, ndv)));
+    }
+    @Test void selectiveJoinPrecedesLargeJoinRegardlessOfInputOrder() {
+        var large = relation("large", 100_000, "x");
+        var medium = relation("medium", 10_000, "x");
+        var small = relation("small", 10, "x");
+        var planner = new CostPlanner();
+        var plan = (PhysicalPlan.Join) planner.plan(List.of(large, medium, small), 1L << 20);
+        assertEquals("large", ((PhysicalPlan.Scan) plan.right()).relation().id());
+        assertEquals(10, plan.rows());
+        assertEquals(plan.cost(), planner.plan(List.of(small, large, medium), 1L << 20).cost());
+    }
+    @Test void budgetChangesAlgorithmAndDisconnectedRelationsKeepCartesianProduct() {
+        var a = relation("a", 1000, "x"); var b = relation("b", 1000, "x");
+        var planner = new CostPlanner();
+        assertEquals(PhysicalPlan.Algorithm.NESTED_LOOP, ((PhysicalPlan.Join) planner.plan(List.of(a,b), 1)).algorithm());
+        assertEquals(PhysicalPlan.Algorithm.HASH, ((PhysicalPlan.Join) planner.plan(List.of(a,b), 1L << 20)).algorithm());
+        var cross = (PhysicalPlan.Join) planner.plan(List.of(a, relation("c", 10, "y")), 1024);
+        assertEquals(10_000, cross.rows()); assertEquals(PhysicalPlan.Algorithm.NESTED_LOOP, cross.algorithm());
+    }
+    @Test void fallbackRetainsEveryRelationAndSelectsCheaperEquivalentPath() {
+        var relations = new ArrayList<Relation>();
+        for (int i = 0; i < 12; i++) relations.add(relation("r" + i, i + 1, "x"));
+        var plan = new CostPlanner().plan(relations, 1024);
+        var seen = new HashSet<String>(); collect(plan, seen);
+        assertEquals(12, seen.size());
+        var scan = (PhysicalPlan.Scan) new CostPlanner().plan(List.of(new Relation("q", Set.of("x"), List.of(
+                new Relation.AccessPath("full", 10, 1000, 8, Map.of()),
+                new Relation.AccessPath("index", 10, 1, 8, Map.of())))), 1024);
+        assertEquals("index", scan.path().id());
+    }
+    private void collect(PhysicalPlan p, Set<String> seen) {
+        switch (p) {
+            case PhysicalPlan.Unit ignored -> { }
+            case PhysicalPlan.Scan s -> assertTrue(seen.add(s.relation().id()));
+            case PhysicalPlan.CompatibilityJoin j -> { collect(j.left(), seen); collect(j.right(), seen); }
+            case PhysicalPlan.Join j -> { collect(j.left(), seen); collect(j.right(), seen); }
+        }
+    }
+    @Test void choosesIndexedAlternativeEvenWhenItsFullScanCostsMore() {
+        var left = relation("small", 5, "x");
+        var right = new Relation("large", Set.of("x"), List.of(
+                new Relation.AccessPath("scan", 100_000, 100_000, 64, Map.of("x",100_000d)),
+                new Relation.AccessPath("seek", 100_000, 200_000, 64, Map.of("x",100_000d), Set.of("x"), 2)));
+        var plan = (PhysicalPlan.Join)new CostPlanner().plan(List.of(right,left), 1L<<20);
+        assertEquals(PhysicalPlan.Algorithm.INDEX_NESTED_LOOP, plan.algorithm());
+        assertEquals("seek", ((PhysicalPlan.Scan)plan.right()).path().id());
+    }
+    @Test void bushySearchCanReduceBothSidesBeforeJoining() {
+        var a = relation("a", 1, "x"); var d = relation("d", 1, "z");
+        var b = new Relation("b", Set.of("x","y"), List.of(new Relation.AccessPath("b", 1_000_000, 1_000_000, 64, Map.of("x",1_000_000d,"y",100d))));
+        var c = new Relation("c", Set.of("y","z"), List.of(new Relation.AccessPath("c", 1_000_000, 1_000_000, 64, Map.of("z",1_000_000d,"y",100d))));
+        var result = new CostPlanner().optimize(List.of(a,b,c,d), PlannerOptions.defaults(1L<<20));
+        var join = assertInstanceOf(PhysicalPlan.Join.class,result.plan());
+        assertInstanceOf(PhysicalPlan.Join.class,join.left());
+        assertInstanceOf(PhysicalPlan.Join.class,join.right());
+        assertFalse(result.usedFallback());
+    }
+    @Test void candidateLimitFallsBackWithoutLosingRelations() {
+        var result = new CostPlanner().optimize(List.of(relation("a",5,"x"),relation("b",10,"x"),relation("c",20,"y")),new PlannerOptions(1024,10,1,true));
+        assertTrue(result.usedFallback()); assertEquals(1,result.candidates());
+        var seen = new HashSet<String>(); collect(result.plan(),seen); assertEquals(Set.of("a","b","c"),seen);
+    }
+    @Test void correlatedSharedKeysDoNotMultiplySelectivityWithoutEvidence() {
+        var result = new CostPlanner().plan(List.of(relation("a",100,"x","y"),relation("b",100,"x","y")),1L<<20);
+        assertEquals(100,result.rows());
+    }
+    @Test void memoChoiceRequiresRepeatedKeysAndEnoughEstimatedMemory() {
+        var leftPath=new Relation.AccessPath("events",5000,5000,64,Map.of("x",10d));
+        var rightPath=new Relation.AccessPath("names",10000,10000,64,Map.of("x",10000d),Set.of("x"),2);
+        var left=new PhysicalPlan.Scan(new Relation("events",Set.of("x"),List.of(leftPath)),leftPath);
+        var right=new PhysicalPlan.Scan(new Relation("names",Set.of("x"),List.of(rightPath)),rightPath);
+        var model=new JoinCostModel();
+        assertEquals(PhysicalPlan.Algorithm.MEMOIZED_INDEX_NESTED_LOOP,model.choose(left,right,PlannerOptions.defaults(1L<<20)).algorithm());
+        for(var options:List.of(PlannerOptions.defaults(1),new PlannerOptions(1L<<20,10,100_000,true,false)))
+            assertEquals(PhysicalPlan.Algorithm.INDEX_NESTED_LOOP,model.choose(left,right,options).algorithm());
+        var uniquePath=new Relation.AccessPath("unique",5000,5000,64,Map.of("x",5000d));
+        var unique=new PhysicalPlan.Scan(new Relation("unique",Set.of("x"),List.of(uniquePath)),uniquePath);
+        assertNotEquals(PhysicalPlan.Algorithm.MEMOIZED_INDEX_NESTED_LOOP,model.choose(unique,right,PlannerOptions.defaults(1L<<20)).algorithm());
+    }
+    @Test void chargesIndexConstructionOnceAndAvoidsUnfinishedExistenceBuilds() {
+        var l=relation("l",10,"x");var left=new PhysicalPlan.Scan(l,l.paths().getFirst());
+        for(double setup:new double[]{0,1000000}) {
+            var path=new Relation.AccessPath("lazy",1000,1000,64,Map.of("x",1000d),Set.of("x"),1,setup);
+            var r=new Relation("r",Set.of("x"),List.of(path));var right=new PhysicalPlan.Scan(r,path);
+            var join=new JoinCostModel().choose(left,right,PlannerOptions.defaults(1L<<20));
+            assertEquals(setup==0?PhysicalPlan.Algorithm.INDEX_NESTED_LOOP:PhysicalPlan.Algorithm.HASH,join.algorithm());
+            if(setup>0)assertSame(join,new DistinctJoinOptimizer().optimize(join,Set.of("x"),PlannerOptions.defaults(1L<<20)));
+        }
+    }
+}

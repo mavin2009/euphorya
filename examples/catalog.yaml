@@ -1,0 +1,43 @@
+# Proposed catalog format only: no YAML loader exists in this scaffold.
+# Source locations/credentials must be configured for the deployment.
+version: 1
+sources:
+  people:
+    kind: CSV
+    location: file:///data/people.csv
+    options:
+      encoding: UTF-8
+      header: true
+      nullPolicy: explicit-empty-is-null
+      schema: "id:string,name:string"
+  places:
+    kind: GEOPARQUET
+    location: file:///data/places.parquet
+  orders:
+    kind: JDBC
+    location: jdbc:postgresql://localhost:5432/shop
+    options:
+      credentialRef: local/shop-readonly
+      dialect: postgresql
+  observations:
+    kind: PARQUET
+    location: file:///data/observations.parquet
+mappings:
+  - id: people-graph
+    sourceId: people
+    relation: people
+    graph: urn:graph:people
+    identityColumns: [id]
+    subject: {iriTemplate: 'urn:person:{id}'}
+    properties:
+      - predicate: urn:name
+        object: {column: name, datatype: 'http://www.w3.org/2001/XMLSchema#string'}
+  - id: orders-graph
+    sourceId: orders
+    relation: public.orders
+    graph: urn:graph:orders
+    identityColumns: [order_id]
+    subject: {iriTemplate: 'urn:order:{order_id}'}
+    properties:
+      - predicate: urn:customer
+        object: {iriTemplate: 'urn:person:{customer_id}'}
