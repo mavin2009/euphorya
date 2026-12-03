@@ -6,7 +6,7 @@ Euphorya is an independent Java graph query engine for **SPARQL** and **Cypher**
 
 The engine owns its algebra, cost-based planner, and execution runtime. Language parsers, storage providers, and file/database readers sit behind explicit interfaces so each can evolve independently.
 
-> **Development status:** executable prototype with tested language subsets. Durable graph storage, distributed execution, full SPARQL/openCypher support, and GeoParquet are still in development.
+> **Development status:** executable prototype with tested language subsets. Native RDF persistence is bounded and memory-resident; disk-indexed graph storage, distributed execution, full SPARQL/openCypher support, and GeoParquet remain in development.
 
 ## What works today
 
@@ -18,7 +18,7 @@ The engine owns its algebra, cost-based planner, and execution runtime. Language
 - **Bounded preparation:** shared compilation limits for both languages, a finite queue, coordination of identical requests, cancellation-aware waiting, and pressure/work counters.
 - **Controlled retention:** independent syntax and physical-plan caches with entry limits, estimated-byte limits, oversized-query bypass, and observable eviction counters.
 - **Storage choice:** a pure-Java MVStore default and an optional RocksDB JNI provider behind a shared ordered-key/value contract.
-- **Configurable HTTP reads:** a `web.rya` profile on port 8080, legacy query/form paths, XML/JSON results, and bounded request execution.
+- **Configurable HTTP access:** a `web.rya` profile on port 8080 with SELECT, atomic RDF loads/data updates, graph reads/replacement/deletion, and opt-in graph-local RDFS inference.
 - **Executable verification:** end-to-end source/lifecycle tests, pinned standards fixtures, independent Jena comparisons, and module-boundary checks.
 
 ## Build
@@ -72,32 +72,58 @@ bash scripts/demo.sh query-file /tmp/people.csv cypher \
 
 The `query-csv` command is an alias for `query-file`. Additional workload commands include `benchmark-reuse`, `benchmark-distinct`, and `benchmark-projection`. Their operation counts describe specific fixtures; they do not establish production throughput or latency.
 
-## Run the web.rya read profile
+## Run the web.rya endpoint profile
 
-Start the query endpoint and form on `127.0.0.1:8080`:
+Start the endpoints on `127.0.0.1:8080`:
 
 ```bash
+# Native RDF, durable across restarts (omit store.path for ephemeral memory):
+bash scripts/demo.sh serve --store.path=euphorya.mv.db
+# Alternatively, query an external source without importing it (read-only):
 bash scripts/demo.sh serve --file=people.csv
 # Or select a deployment properties file and override its port:
 bash scripts/demo.sh serve --config environment.properties --port=9090
 ```
 
-The default context and query parameters follow Apache Rya's [web controller](https://github.com/apache/rya/blob/master/web/web.rya/src/main/java/org/apache/cloud/rdf/web/sail/RdfController.java) and [deployment configuration](https://github.com/apache/rya/blob/master/web/web.rya/src/main/webapp/WEB-INF/spring/spring-root-accumulo.xml). This is a **read compatibility profile**, not a complete Rya replacement protocol.
+The default context and query parameters follow Apache Rya's [web controller](https://github.com/apache/rya/blob/master/web/web.rya/src/main/java/org/apache/cloud/rdf/web/sail/RdfController.java) and [deployment configuration](https://github.com/apache/rya/blob/master/web/web.rya/src/main/webapp/WEB-INF/spring/spring-root-accumulo.xml). This is an explicit compatibility subset. It preserves the legacy query/load paths and adds configurable graph-store and update paths; it does not emulate every Rya service or backend.
 
 | Default endpoint | Behavior |
 |---|---|
 | `GET /web.rya/sparqlQuery.jsp` | Query form, served directly without a JSP container |
 | `GET /web.rya/queryrdf?query=...` | Supported SPARQL SELECT queries; XML by default |
-| `POST /web.rya/queryrdf` | Form-encoded `query` or a raw `application/sparql-query` body |
-| `POST /web.rya/loadrdf` | Explicit `501`: RDF writes are not implemented |
+| `POST /web.rya/queryrdf` | Form-encoded `query`, raw `application/sparql-query`, or `application/sparql-update`; SELECT or supported data updates |
+| `POST /web.rya/loadrdf` | Atomic RDF load; optional `format` and `graph` parameters |
+| `POST /web.rya/update` | Raw `application/sparql-update` or form-encoded `update` |
+| `GET/HEAD /web.rya/statements?default` | Read the default graph; use `?graph=IRI` for a named graph |
+| `POST/PUT/DELETE /web.rya/statements?graph=IRI` | Merge, replace, or delete a graph; `?default` also supported |
 
-`query.resultformat=json` selects SPARQL Results JSON; `xml` selects SPARQL Results XML. Accept negotiation also supports their standard media types. Duplicate parameters, unknown parameters and malformed queries are rejected. Updates, ASK/CONSTRUCT, inference, authorization/visibility options, JSONP and `nullout` are unsupported; requests cannot silently enable these semantics. Cypher remains available through the CLI and Java APIs; this HTTP profile exposes SPARQL reads.
+`query.resultformat=json` selects SPARQL Results JSON; `xml` selects SPARQL Results XML. Accept negotiation also supports their standard media types. Duplicate parameters, unknown parameters and malformed queries are rejected. ASK/CONSTRUCT, authorization/visibility options, JSONP and `nullout` remain unsupported and return explicit errors. Cypher remains available through the CLI and Java APIs; these HTTP endpoints expose RDF/SPARQL.
 
 ```bash
 curl --get http://127.0.0.1:8080/web.rya/queryrdf \
   --data-urlencode 'query=SELECT ?name WHERE { ?s <urn:euphorya:lake:file/rows/column/name> ?name }' \
   --data-urlencode 'query.resultformat=json'
 ```
+
+For a native store, load RDF and query it immediately:
+
+```bash
+curl -X POST http://127.0.0.1:8080/web.rya/loadrdf \
+  -H 'Content-Type: text/turtle' --data-binary '<urn:alice> <urn:name> "Alice" .'
+curl --get http://127.0.0.1:8080/web.rya/queryrdf \
+  --data-urlencode 'query=SELECT ?s ?name WHERE { ?s <urn:name> ?name }' \
+  --data-urlencode 'query.resultformat=json'
+curl -X POST http://127.0.0.1:8080/web.rya/update \
+  -H 'Content-Type: application/sparql-update' \
+  --data-binary 'INSERT DATA { GRAPH <urn:people> { <urn:bob> <urn:name> "Bob" } }'
+curl 'http://127.0.0.1:8080/web.rya/statements?graph=urn:people'
+```
+
+Loads accept Turtle, TriG, N-Triples, N-Quads and RDF/XML. `format` overrides Content-Type; with neither, `/loadrdf` uses legacy RDF/XML. An explicit `graph` overrides document contexts; otherwise loads preserve them. Blank nodes have a fresh scope for each document. XML DTDs and external entities are disabled. Graph reads default to N-Triples and negotiate those same RDF formats via `Accept` or `format`. Graph names must be absolute IRIs. Empty named graphs remain addressable until deleted; the default graph always exists. The [Graph Store HTTP protocol](https://www.w3.org/TR/sparql11-http-rdf-update/) informs the graph methods: creation returns `201`, successful mutations `204`, and missing named graphs `404`. Automatic graph naming and conditional requests are not implemented.
+
+The supported [SPARQL Update](https://www.w3.org/TR/sparql11-update/) subset is **INSERT DATA and DELETE DATA**, including prefixes, named graphs and multiple operations in one atomic request. Parsing and validation finish before mutation. Unsupported operations such as DELETE WHERE, LOAD, CLEAR and DROP fail the whole request; GET updates return `405`. Use graph PUT/DELETE for replacement/removal. DELETE DATA rejects blank nodes. Duplicate asserted quads are stored once.
+
+Set `query.infer=true` on SELECT or graph reads to request a **graph-local RDFS subset**: subclass/subproperty transitivity, inherited types/properties, domain typing and resource-object range typing. Rules follow [RDFS entailment](https://www.w3.org/TR/rdf11-mt/#rdfs-entailment), but axiomatic triples, datatype entailment and OWL reasoning are not implemented. Schema does not cross graph boundaries. Inference is recomputed over an immutable request snapshot, is bounded by query memory/deadline and `store.max-quads`, and never persists derived facts. Deleting assertions therefore retracts their consequences on subsequent reads. `inference.enabled=false` disables this mode.
 
 Create `environment.properties` locally (it is ignored by Git):
 
@@ -108,13 +134,21 @@ server.context-path=/web.rya
 server.query-path=/queryrdf
 server.form-path=/sparqlQuery.jsp
 server.load-path=/loadrdf
+server.graph-path=/statements
+server.update-path=/update
+store.writes-enabled=true
+inference.enabled=true
+store.max-quads=100000
+# Empty means ephemeral memory; use a dedicated MVStore file for persistence.
+store.path=
 query.timeout-seconds=120
 query.memory-bytes=67108864
 server.max-request-bytes=1048576
 server.max-response-bytes=8388608
 server.max-concurrent-queries=16
 rya.displayqueryplan=false
-source.file=people.csv
+# Set source.file instead of store.path for external read-only access.
+source.file=
 source.namespace=urn:euphorya:lake:
 source.id=file
 source.relation=rows
@@ -123,11 +157,13 @@ source.discovery-bytes=16777216
 
 Precedence is defaults, classpath `environment.properties`, deployment file, environment variables, JVM properties, then CLI overrides. The deployment file is `--config`, `-Deuphorya.config`, or `EUPHORYA_CONFIG`, otherwise an existing working-directory `environment.properties`. Environment names use `EUPHORYA_` followed by the uppercase key with dots/hyphens replaced by underscores, such as `EUPHORYA_SERVER_PORT`. JVM properties use the exact key, such as `-Dserver.port=9090`. CLI accepts `--key=value` plus `--host`, `--port`, `--context-path`, and `--file` aliases in `--name=value` form. Empty or `/` context paths mount at the root; port `0` requests an available port.
 
-The `server.*`, `query.*`, and `source.*` settings are Euphorya controls; Rya's port was a servlet-container setting. The legacy `rya.displayqueryplan` key logs physical plans. Accumulo/MongoDB settings (`instance.*`, `mongo.*`, `sc.*`, `rya.tableprefix`, etc.) fail startup with a migration diagnostic rather than being ignored or assigned misleading meanings. Backend passwords are never echoed. Remove those settings and configure an Euphorya source or embed `RyaHttpServer` with a request-scoped `Sessions` factory.
+The `server.*`, `query.*`, `source.*`, `store.*`, and `inference.*` settings are Euphorya controls; Rya's port was a servlet-container setting. The legacy `rya.displayqueryplan` key logs physical plans. Accumulo/MongoDB settings (`instance.*`, `mongo.*`, `sc.*`, `rya.tableprefix`, etc.) fail startup with a migration diagnostic rather than being ignored or assigned misleading meanings. Backend passwords are never echoed. Remove those settings and configure an Euphorya source or embed `RyaHttpServer` with a request-scoped `Sessions` factory.
 
-With no `source.file`, the CLI serves an empty in-memory RDF dataset. File discovery happens at startup; restart after changing a discovered file. Every request opens, uses and closes its source session on one worker thread. This preserves source ownership but does not share physical plan caches across requests. The server is HTTP-only with no authentication implementation and defaults to loopback.
+With no `source.file`, the CLI serves a mutable native RDF store: ephemeral by default, or durable through MVStore when `store.path` is set. Its versioned quad codec preserves scoped blank nodes, literal types/languages and empty named graphs. A write publishes an immutable state only after a successful storage commit; an uncertain commit outcome requires closing and reopening the store before further use. `store.writes-enabled=false` returns `403` for mutations. `source.file` and `store.path` are mutually exclusive. External sources remain read-only and reject native write, graph-store and inference operations with `501`; no implicit ingestion occurs. File discovery happens at startup; restart after changing a discovered file.
 
-Active queries, worker count, pending tasks, request bytes and buffered response bytes are bounded. Saturated handlers return `503`; a full transport task queue can reject a connection before an HTTP response. Deadlines close the exchange and signal cooperative cancellation; a timed-out client may see a closed connection. Results are buffered within the configured cap so errors do not masquerade as truncated successful results; exceeding it returns `507`. Request bodies exceeding their cap return `413`. These transport buffers are separate from the engine's query memory account.
+The initial native store hydrates all assertions in memory and rebuilds query indexes per snapshot. It is bounded to 100,000 quads by default (configurable up to 1,000,000) plus conservative working-memory estimates; this is a functional persistence foundation, not a disk-indexed or distributed graph database. Every request opens, uses and closes its source session on one worker thread. This preserves source ownership but does not share physical plan caches across requests. The server is HTTP-only with no authentication implementation and defaults to loopback.
+
+Active queries, worker count, pending tasks, request bytes and buffered response bytes are bounded. Saturated handlers return `503`; a full transport task queue can reject a connection before an HTTP response. Deadlines close the exchange and signal cooperative cancellation; a timed-out client may see a closed connection. Results are buffered within the configured cap so errors do not masquerade as truncated successful results; exceeding it returns `507`. Request bodies exceeding their cap return `413`. Native count/estimated-memory limits also return `507`; transport buffers are separate from the engine's query memory account. A lost connection during commit can leave the client uncertain whether a write succeeded; no automatic replay is performed.
 
 ## Embed a source-backed graph
 
@@ -192,7 +228,7 @@ This source API is executable through the same sessions used by both query langu
 
 ```mermaid
 flowchart TD
-    App[Application / CLI] --> Server[Configurable HTTP read server]
+    App[Application / CLI] --> Server[Configurable HTTP server]
     Server --> Engine[Engine: dispatch, compilation, plan caches]
     App --> Engine
     Engine --> Frontends[SPARQL / Cypher syntax adapters]
@@ -205,22 +241,26 @@ flowchart TD
     Readers --> Sources
     Sources --> Algebra[Owned algebra and value model]
     Frontends --> Algebra
-    Storage[MVStore / optional RocksDB] --> KV[Ordered key/value interface]
+    Server --> RdfIO[Isolated RDF syntax adapter]
+    App --> Native[Native RDF store / graph-local inference]
+    Native --> Sources
+    Native --> KV[Ordered key/value interface]
+    Storage[MVStore / optional RocksDB] --> KV
 ```
 
-Seven Maven layer aggregators organize twenty implementation and verification modules:
+Seven Maven layer aggregators organize twenty-two implementation and verification modules:
 
 | Layer | Modules | Responsibility |
 |---|---|---|
 | Foundation | `model`, `algebra` | Typed values, identity, logical plans, language contracts |
 | Storage | `storage-api`, `storage-mvstore`, `storage-rocksdb` | Ordered bytes, providers, transactions, cursor ownership |
-| Sources | `source-api`, `rdf-memory`, `graph-memory`, `federation` | Read contracts, native indexes, virtual graph mappings |
-| Adapters | `connectors`, `connectors-parquet`, `sparql`, `cypher` | Source readers and isolated parser dependencies |
+| Sources | `source-api`, `rdf-memory`, `rdf-store`, `graph-memory`, `federation` | Source/mutation contracts, native snapshots, RDF persistence, virtual graph mappings |
+| Adapters | `connectors`, `connectors-parquet`, `rdf-io`, `sparql`, `cypher` | Source readers and isolated query/RDF syntax dependencies |
 | Query | `planner`, `runtime` | Physical planning, streaming operators, resource accounting |
-| Application | `engine`, `server`, `cli` | Composition, HTTP reads, preparation, execution APIs, examples |
+| Application | `engine`, `server`, `cli` | Composition, HTTP endpoints, preparation, execution APIs, examples |
 | Verification | `integration-tests`, `conformance` | End-to-end contracts and compatibility evidence |
 
-Each module exposes focused entry points and keeps implementation details in named internal packages. Automated checks enforce dependency boundaries, package layout, and ownership of internal imports. Storage providers currently implement the byte-store layer; durable RDF/property-graph codecs remain a separate milestone.
+Each module exposes focused entry points and keeps implementation details in named internal packages. Automated checks enforce dependency boundaries, package layout, and ownership of internal imports. The native RDF codec uses the storage contract; CLI composition selects MVStore. Durable property-graph codecs and disk-based RDF indexes remain separate milestones.
 
 ## Query preparation and resource limits
 
@@ -248,28 +288,40 @@ These are per-engine compilation limits, not execution-concurrency or heap limit
 
 | Area | Current support | Remaining work |
 |---|---|---|
-| SPARQL | SELECT/BGP, condition-free OPTIONAL, projection, DISTINCT, slices | Full expressions, FILTER, paths, broader algebra, updates |
+| SPARQL | SELECT/BGP, condition-free OPTIONAL, projection, DISTINCT, slices; native HTTP INSERT/DELETE DATA | Full expressions, FILTER, paths, broader algebra and update operations |
 | Cypher | Node scans and one fixed relationship, labels/directions, property projection, DISTINCT, slices | WHERE, multi-hop/variable-length traversal, broader clauses and writes |
 | CSV | Full-column type validation, direct reads, bounded adaptive/eager offset indexes | Persistent generation-safe auxiliary indexes and richer predicates |
 | JDBC | Metadata mapping, projected/equality reads, bounded correlated batches, statement reuse, cardinality feedback | Planner-driven join batching, broader driver qualification, shared snapshot coordination |
 | Parquet | Optional flat scalar reader, projection, row-group pruning | Richer logical types, page/Bloom access, object stores, GeoParquet |
-| Native graph storage | Immutable in-memory RDF/property graphs; tested byte-store providers | Durable graph codecs, restartable indexes, partitioning |
+| Native graph storage | Atomic RDF mutations, immutable snapshots, optional MVStore persistence and bounded RDFS inference; in-memory property graphs | Disk-based RDF indexes, durable property graphs, partitioning |
 | Scale | Local streaming execution, bounded compilation admission, and bounded metadata/execution state | Distributed exchanges, execution backpressure, spill, recovery |
 
 Unsupported constructs fail explicitly. SPARQL and Cypher retain their own identity, null, bag, and traversal rules throughout planning and execution.
 
 ## Verification
 
-The latest local verification passed **329 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
+The latest local verification passed **350 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
 
 - 28 W3C basic SPARQL cases.
 - Five selected openCypher M23 scenarios.
 - 600 generated SPARQL queries compared with Jena under optimized and baseline configurations.
-- Explicit rejection boundaries, source failure/cleanup probes, storage recovery smoke tests, concurrent cache tests, compilation saturation/cancellation probes, same-query compilation coordination, mixed-language concurrent native graph execution, and HTTP/configuration compatibility tests.
+- Explicit rejection boundaries, source failure/cleanup probes, storage recovery smoke tests, concurrent cache tests, compilation saturation/cancellation probes, same-query compilation coordination, mixed-language concurrent native graph execution, and HTTP/configuration compatibility tests. Native HTTP tests additionally cover graph lifecycle, atomic malformed-batch rejection, persistence restart, inference retraction, media negotiation and read-only source boundaries; store tests inject write/commit/close failures.
 
 In the controlled compilation test, eight simultaneous identical misses invoke one compiler and reuse its retained result for seven followers while unrelated work progresses. The mixed native-graph fixture executes 64 SPARQL/Cypher queries over 1,000-row graphs with exactly four cached compilation stages (two syntax, two physical), versus 128 stages with caching disabled. These are work-count and correctness checks, not production throughput measurements.
 
 A real H2 fixture executes 64 correlated probes in two combined reads instead of 64 scalar reads, with identical result bags across duplicate rows/requests, nulls, composite bindings, empty projections and case-insensitive database collation. CSV and Parquet fallback paths retain exact results and close their cursors and accounted buffers. This verifies the source API; it does not establish faster end-to-end graph queries yet.
+
+Run the real-data acceptance suite locally:
+
+```bash
+bash scripts/verify-real-data.sh
+```
+
+It builds the current CLI and starts separate JVM server processes against a pinned **471-event USGS catalog from January 1, 2024**. The original CSV and its source URL/SHA-256 are in [the fixture provenance](euphorya-cli/src/test/resources/usgs/provenance.json). Credit: U.S. Geological Survey; USGS-produced data are [public domain](https://www.usgs.gov/faqs/are-usgs-reportspublications-copyrighted). Tests use this frozen input offline, after Maven dependencies have been resolved.
+
+Python's CSV reader supplies independent expected result bags. Checks cover all 471 records, a 13-network join, exact timestamps and decimal depths, 84 absent RDF optional values, JSON/XML responses, all five RDF format roundtrips, graph isolation, mutations/rollback, inference retraction, persistence across JVM restart, and direct CSV access through SPARQL HTTP and the Cypher CLI. RDF is rendered only as a test fixture with a small explicit test ontology; connector tests query the original CSV directly. CSV intentionally preserves empty cells as empty strings (`\N` is the null marker) and keeps mixed integer/decimal spellings as text; the test verifies those semantics separately from the explicitly typed RDF fixture.
+
+The suite writes its checks, dataset/source fingerprints and startup logs to `target/real-data/`. It is a correctness acceptance test, not a throughput or hyperscale benchmark. It does not add any push-triggered build.
 
 This is partial compatibility evidence. Full standards conformance, independent certification, production latency distributions, and distributed-scale performance remain release goals. Run verification locally when needed with `bash scripts/verify-certification.sh`; no GitHub Actions workflow runs automatically.
 

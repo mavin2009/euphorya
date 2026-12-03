@@ -6,7 +6,7 @@
     <version>0.1.0-SNAPSHOT</version>
   </parent>
   <artifactId>euphorya-sparql</artifactId>
-  <dependencies>
+  <dependencies><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-rdf-io</artifactId><version>${project.version}</version></dependency>
     <dependency>
       <groupId>io.euphorya</groupId>
       <artifactId>euphorya-algebra</artifactId>

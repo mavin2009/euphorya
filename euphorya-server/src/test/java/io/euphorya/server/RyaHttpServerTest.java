@@ -89,10 +89,10 @@ class RyaHttpServerTest {
     }
     @Test void unsupportedOperationsNeverPretendToSucceed() throws Exception {
         try (var f = new Fixture(config())) {
-            var load = f.send(HttpRequest.newBuilder(f.uri("/web.rya/loadrdf")).POST(HttpRequest.BodyPublishers.ofString("<urn:s> <urn:p> <urn:o> .")));
-            assertEquals(501, load.statusCode()); assertEquals(0, f.opened.get());
+            var load = f.send(HttpRequest.newBuilder(f.uri("/web.rya/loadrdf")).header("Content-Type", "application/n-triples").POST(HttpRequest.BodyPublishers.ofString("<urn:s> <urn:p> <urn:o> .")));
+            assertEquals(501, load.statusCode()); assertEquals(1, f.opened.get());
             assertEquals(405, f.get("/web.rya/loadrdf").statusCode());
-            assertEquals(501, f.get("/web.rya/queryrdf?query=" + encoded("INSERT DATA {<urn:s> <urn:p> <urn:o>} ")).statusCode());
+            assertEquals(405, f.get("/web.rya/queryrdf?query=" + encoded("INSERT DATA {<urn:s> <urn:p> <urn:o>} ")).statusCode());
             for (String suffix : List.of("query.auth=SECRET", "conf.cv=PRIVATE", "query.infer=true", "callback=alert")) {
                 var response = f.get("/web.rya/queryrdf?query=" + encoded(QUERY) + "&" + suffix);
                 assertEquals(501, response.statusCode()); assertFalse(response.body().contains("SECRET"));
@@ -129,10 +129,10 @@ class RyaHttpServerTest {
             assertEquals(200, response.statusCode()); assertTrue(response.body().startsWith("{"));
         }
     }
-    @Test void malformedQueriesAreClientErrorsAndSessionsClose() throws Exception {
+    @Test void malformedQueriesAreRejectedBeforeOpeningSessions() throws Exception {
         try (var f = new Fixture(config())) {
             assertEquals(400, f.get("/web.rya/queryrdf?query=" + encoded("SELECT WHERE {")).statusCode());
-            assertEquals(1, f.opened.get()); assertEquals(1, f.closed.get());
+            assertEquals(0, f.opened.get()); assertEquals(0, f.closed.get());
         }
     }
     @Test void deadlineAbortsTheExchangeAndClosesTheRequestSession() throws Exception {

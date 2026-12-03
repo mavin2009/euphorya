@@ -10,15 +10,17 @@ LAYERS = {
     "model": [], "algebra": ["model"], "storage-api": ["model"],
     "storage-mvstore": ["storage-api"], "storage-rocksdb": ["storage-api"], "source-api": ["algebra"],
     "connectors": ["source-api"], "connectors-parquet": ["source-api"], "rdf-memory": ["source-api"], "planner": ["source-api"],
-    "runtime": ["planner"], "sparql": ["algebra"], "cypher": ["algebra"],
+    "runtime": ["planner"], "sparql": ["algebra", "rdf-io"], "cypher": ["algebra"],
     "engine": ["runtime", "sparql", "cypher"],
     "graph-memory": ["source-api"], "federation": ["source-api"],
-    "server": ["engine"],
-    "cli": ["server", "engine", "storage-mvstore", "connectors", "rdf-memory", "graph-memory", "federation"],
+    "rdf-io": ["model"], "rdf-store": ["rdf-memory", "storage-api"],
+    "server": ["engine", "rdf-io"],
+    "cli": ["rdf-store", "server", "engine", "storage-mvstore", "connectors", "rdf-memory", "graph-memory", "federation"],
     "conformance": [],
     "integration-tests": ["engine", "connectors", "federation", "graph-memory", "rdf-memory"],
 }
 PACKAGES = {
+    "io.euphorya.rdf.io": "rdf-io", "io.euphorya.rdf.store": "rdf-store",
     "io.euphorya.connectors.parquet": "connectors-parquet",
     "io.euphorya.rdf.memory": "rdf-memory",
     "io.euphorya.graph.memory": "graph-memory", "io.euphorya.federation": "federation",
@@ -26,8 +28,8 @@ PACKAGES = {
     "io.euphorya.source": "source-api",
     **{"io.euphorya." + x: x for x in ["model", "algebra", "connectors", "planner", "runtime", "sparql", "cypher", "engine", "server", "cli"]},
 }
-TEST_DEPS = {"server": {"rdf-memory"},"engine": {"rdf-memory"}, "integration-tests": {"storage-mvstore", "storage-rocksdb", "connectors-parquet"}, "conformance": {"engine", "rdf-memory", "graph-memory"}}
-EXTERNAL = {"connectors-parquet": {"org.apache.parquet:parquet-hadoop", "org.apache.hadoop:hadoop-common", "org.apache.hadoop:hadoop-mapreduce-client-core"},"storage-rocksdb": {"org.rocksdb:rocksdbjni"},"connectors": {"org.apache.commons:commons-csv"},"storage-mvstore": {"com.h2database:h2-mvstore"}, "sparql": {"org.eclipse.rdf4j:rdf4j-queryparser-sparql"}, "cypher": {"org.antlr:antlr4-runtime"}}
+TEST_DEPS = {"rdf-store": {"storage-mvstore"},"server": {"rdf-memory"},"engine": {"rdf-memory"}, "integration-tests": {"storage-mvstore", "storage-rocksdb", "connectors-parquet"}, "conformance": {"engine", "rdf-memory", "graph-memory"}}
+EXTERNAL = {"rdf-io": {"org.eclipse.rdf4j:rdf4j-rio-" + name for name in ("ntriples", "nquads", "turtle", "trig", "rdfxml")},"connectors-parquet": {"org.apache.parquet:parquet-hadoop", "org.apache.hadoop:hadoop-common", "org.apache.hadoop:hadoop-mapreduce-client-core"},"storage-rocksdb": {"org.rocksdb:rocksdbjni"},"connectors": {"org.apache.commons:commons-csv"},"storage-mvstore": {"com.h2database:h2-mvstore"}, "sparql": {"org.eclipse.rdf4j:rdf4j-queryparser-sparql"}, "cypher": {"org.antlr:antlr4-runtime"}}
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 
 
@@ -77,7 +79,7 @@ for module, allowed in LAYERS.items():
                 errors.append(f"{java}: RocksDB JNI leaked out of its adapter")
             if imported.startswith("org.h2.") and module != "storage-mvstore":
                 errors.append(f"{java}: H2 leaked out of its adapter")
-            if imported.startswith("org.eclipse.rdf4j.") and module != "sparql":
+            if imported.startswith("org.eclipse.rdf4j.") and module not in ("sparql", "rdf-io"):
                 errors.append(f"{java}: RDF4J leaked out of its frontend")
             if imported.startswith("org.antlr.") and module != "cypher":
                 errors.append(f"{java}: ANTLR leaked out of its frontend")

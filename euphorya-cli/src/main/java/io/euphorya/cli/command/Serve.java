@@ -2,7 +2,10 @@ package io.euphorya.cli.command;
 
 import io.euphorya.engine.EuphoryaEngine;
 import io.euphorya.federation.AutoCatalog;
-import io.euphorya.rdf.memory.MemoryRdfDataset;
+import io.euphorya.rdf.store.NativeRdfStore;
+import io.euphorya.storage.StorageConfig;
+import io.euphorya.storage.mvstore.MvStoreProvider;
+import io.euphorya.model.RdfChange;
 import io.euphorya.server.*;
 import io.euphorya.source.*;
 import java.net.URI;
@@ -44,11 +47,20 @@ public final class Serve {
     public static RyaHttpServer start(ServerConfiguration config) throws Exception {
         RyaHttpServer.Sessions factory;
         if (config.sourceFile().isBlank()) {
-            var data = new MemoryRdfDataset("default", List.of());
-            factory = budget -> new RyaHttpServer.Session() {
-                final EuphoryaEngine engine = new EuphoryaEngine(data);
-                public EuphoryaEngine engine() { return engine; }
-                public void close() {}
+            var startup = new QueryBudget(config.memoryBytes(),0,Instant.now().plusSeconds(config.timeoutSeconds()),()->false);
+            var persistence = config.storePath().isBlank() ? null : new MvStoreProvider().open(StorageConfig.local(Path.of(config.storePath())));
+            var store = new NativeRdfStore(persistence, config.maxQuads(), startup);
+            factory = new RyaHttpServer.Sessions() {
+                public RyaHttpServer.Session open(QueryBudget budget) {
+                    return new RyaHttpServer.Session() {
+                        public EuphoryaEngine engine() { return engine(false); }
+                        public EuphoryaEngine engine(boolean infer) { return new EuphoryaEngine(store.snapshot(infer,budget).dataset()); }
+                        public RdfGraphStore.Snapshot snapshot(boolean infer) { return store.snapshot(infer,budget); }
+                        public RdfGraphStore.MutationResult apply(List<RdfChange> changes) { return store.apply(changes,budget); }
+                        public void close() {}
+                    };
+                }
+                public void close() { store.close(); }
             };
         } else {
             var path = Path.of(config.sourceFile()).toAbsolutePath().normalize();
@@ -67,7 +79,9 @@ public final class Serve {
                 } catch (RuntimeException failure) { session.close(); throw failure; }
             };
         }
-        var server = new RyaHttpServer(config, factory);
+        RyaHttpServer server;
+        try { server = new RyaHttpServer(config, factory); }
+        catch (Exception failure) { factory.close(); throw failure; }
         try { server.start(); return server; }
         catch (RuntimeException failure) { server.close(); throw failure; }
     }

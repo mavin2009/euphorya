@@ -5,21 +5,24 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 
-/** Configurable web.rya read endpoint profile. No legacy backend setting is silently ignored. */
+/** Configurable web.rya endpoint profile. No legacy backend setting is silently ignored. */
 public record ServerConfiguration(String host, int port, String contextPath, String queryPath, String formPath,
         String loadPath, int timeoutSeconds, long memoryBytes, int maxRequestBytes, int maxResponseBytes,
         int maxConcurrentQueries, boolean displayQueryPlan, String baseIri, String sourceFile,
-        String sourceId, String sourceRelation, long discoveryBytes) {
+        String sourceId, String sourceRelation, long discoveryBytes, String graphPath, String updatePath,
+        boolean writesEnabled, boolean inferenceEnabled, String storePath, int maxQuads) {
     private static final Set<String> KEYS = Set.of("server.host", "server.port", "server.context-path",
             "server.query-path", "server.form-path", "server.load-path", "query.timeout-seconds", "query.memory-bytes",
             "server.max-request-bytes", "server.max-response-bytes", "server.max-concurrent-queries",
-            "rya.displayqueryplan", "source.namespace", "source.file", "source.id", "source.relation", "source.discovery-bytes");
+            "rya.displayqueryplan", "source.namespace", "source.file", "source.id", "source.relation", "source.discovery-bytes", "server.graph-path", "server.update-path", "store.writes-enabled",
+            "inference.enabled", "store.path", "store.max-quads");
     public ServerConfiguration {
         if (host == null || host.isBlank()) throw new IllegalArgumentException("server.host is required");
         range(port, 0, 65535, "server.port");
         if ("/".equals(contextPath)) contextPath = "";
         path(contextPath, true); path(queryPath, false); path(formPath, false); path(loadPath, false);
-        if (Set.of(queryPath, formPath, loadPath).size() != 3) throw new IllegalArgumentException("Endpoint paths must differ");
+        path(graphPath,false);path(updatePath,false);
+        if (Set.of(queryPath, formPath, loadPath, graphPath, updatePath).size() != 5) throw new IllegalArgumentException("Endpoint paths must differ");
         range(timeoutSeconds, 1, 86400, "query.timeout-seconds");
         range(memoryBytes, 1, 1L << 40, "query.memory-bytes");
         range(maxRequestBytes, 1, 16L << 20, "server.max-request-bytes");
@@ -27,7 +30,9 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
         range(maxConcurrentQueries, 1, 256, "server.max-concurrent-queries");
         range(discoveryBytes, 1, 1L << 40, "source.discovery-bytes");
         if (!java.net.URI.create(baseIri).isAbsolute()) throw new IllegalArgumentException("source.namespace must be absolute");
-        Objects.requireNonNull(sourceFile);
+        Objects.requireNonNull(sourceFile); Objects.requireNonNull(storePath);
+        if (!sourceFile.isBlank() && !storePath.isBlank()) throw new IllegalArgumentException("source.file and store.path are mutually exclusive");
+        range(maxQuads,1,1_000_000,"store.max-quads");
         if (sourceId == null || sourceId.isBlank() || sourceRelation == null || sourceRelation.isBlank())
             throw new IllegalArgumentException("Source id and relation are required");
     }
@@ -43,6 +48,8 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
     public String queryEndpoint() { return contextPath + queryPath; }
     public String formEndpoint() { return contextPath + formPath; }
     public String loadEndpoint() { return contextPath + loadPath; }
+    public String graphEndpoint() { return contextPath + graphPath; }
+    public String updateEndpoint() { return contextPath + updatePath; }
     public static ServerConfiguration defaults() { return from(new Properties()); }
     public static ServerConfiguration from(Properties properties) {
         for (String key : properties.stringPropertyNames()) if (!KEYS.contains(key)) {
@@ -62,7 +69,15 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
                 (int)number(properties,"server.max-response-bytes",8L<<20), (int)number(properties,"server.max-concurrent-queries",16),
                 Boolean.parseBoolean(display), properties.getProperty("source.namespace", "urn:euphorya:lake:"),
                 properties.getProperty("source.file", ""), properties.getProperty("source.id", "file"),
-                properties.getProperty("source.relation", "rows"), number(properties,"source.discovery-bytes",16L<<20));
+                properties.getProperty("source.relation", "rows"), number(properties,"source.discovery-bytes",16L<<20),
+                properties.getProperty("server.graph-path", "/statements"), properties.getProperty("server.update-path", "/update"),
+                flag(properties,"store.writes-enabled",true), flag(properties,"inference.enabled",true),
+                properties.getProperty("store.path",""), (int)number(properties,"store.max-quads",100_000));
+    }
+    private static boolean flag(Properties p,String key,boolean fallback) {
+        String value=p.getProperty(key,Boolean.toString(fallback));
+        if(!value.equalsIgnoreCase("true")&&!value.equalsIgnoreCase("false"))throw new IllegalArgumentException("Invalid boolean setting: "+key);
+        return Boolean.parseBoolean(value);
     }
     private static long number(Properties p, String key, long fallback) {
         try {

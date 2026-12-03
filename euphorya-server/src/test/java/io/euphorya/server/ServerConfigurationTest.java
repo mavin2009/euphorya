@@ -9,8 +9,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ServerConfigurationTest {
     @TempDir Path dir;
-    @Test void defaultsMatchTheReadProfile() {
+    @Test void defaultsMatchTheNativeProfile() {
         var config = ServerConfiguration.defaults();
+        assertEquals("/web.rya/statements", config.graphEndpoint()); assertEquals("/web.rya/update", config.updateEndpoint());
+        assertTrue(config.writesEnabled()); assertTrue(config.inferenceEnabled()); assertEquals(100_000, config.maxQuads());
         assertEquals(8080, config.port()); assertEquals("127.0.0.1", config.host());
         assertEquals("/web.rya/queryrdf", config.queryEndpoint()); assertEquals("/web.rya/loadrdf", config.loadEndpoint());
         assertEquals("/web.rya/sparqlQuery.jsp", config.formEndpoint()); assertEquals(120, config.timeoutSeconds());
@@ -46,5 +48,13 @@ class ServerConfigurationTest {
             var failure = assertThrows(IllegalArgumentException.class, () -> ServerConfiguration.from(p));
             assertTrue(failure.getMessage().contains(key)); assertFalse(failure.getMessage().contains("do-not-print-this"));
         }
+    }
+    @Test void nativeSettingsValidateBeforeOpeningStorage() {
+        for(var entry:Map.of("store.max-quads","0","store.writes-enabled","maybe","inference.enabled","maybe","server.graph-path","/queryrdf").entrySet()) {
+            var p=new Properties();p.setProperty(entry.getKey(),entry.getValue());
+            assertThrows(IllegalArgumentException.class,()->ServerConfiguration.from(p));
+        }
+        var p=new Properties();p.setProperty("source.file","rows.csv");p.setProperty("store.path","native.mv");
+        assertThrows(IllegalArgumentException.class,()->ServerConfiguration.from(p));
     }
 }

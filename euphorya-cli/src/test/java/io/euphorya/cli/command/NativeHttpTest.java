@@ -1,0 +1,137 @@
+package io.euphorya.cli.command;
+
+import io.euphorya.server.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.net.*;
+import java.net.http.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.time.Duration;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class NativeHttpTest {
+    @TempDir Path dir;
+    private static final String TRIPLE="<urn:s> <urn:p> <urn:o> .";
+    private static String encode(String text){return URLEncoder.encode(text,StandardCharsets.UTF_8);}
+    private static final class Fixture implements AutoCloseable {
+        final RyaHttpServer server;final HttpClient client=HttpClient.newHttpClient();
+        Fixture(String...settings) throws Exception {
+            var p=new Properties();p.setProperty("server.port","0");
+            for(int i=0;i<settings.length;i+=2)p.setProperty(settings[i],settings[i+1]);
+            server=Serve.start(ServerConfiguration.from(p));
+        }
+        HttpResponse<String> request(String method,String path,String type,String text) throws Exception {
+            var builder=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+server.address().getPort()+"/web.rya"+path)).timeout(Duration.ofSeconds(5));
+            if(type!=null)builder.header("Content-Type",type);
+            return client.send(builder.method(method,HttpRequest.BodyPublishers.ofString(text)).build(),HttpResponse.BodyHandlers.ofString());
+        }
+        HttpResponse<String> get(String path) throws Exception{return request("GET",path,null,"");}
+        HttpResponse<String> query(String pattern,boolean infer) throws Exception {
+            return get("/queryrdf?query="+encode("SELECT ?s WHERE {"+pattern+"}")+"&query.resultformat=json&query.infer="+infer);
+        }
+        public void close(){server.close();client.close();}
+    }
+    @Test void loadReadInsertAndDeleteWorkAcrossRequests() throws Exception {
+        try(var f=new Fixture()) {
+            assertEquals(204,f.request("POST","/loadrdf?format=turtle","text/turtle",TRIPLE).statusCode());
+            var query=f.query("?s <urn:p> <urn:o>",false);assertEquals(200,query.statusCode());assertTrue(query.body().contains("urn:s"));
+            assertTrue(f.get("/statements?default").body().contains(TRIPLE));
+            assertEquals(204,f.request("POST","/update","application/sparql-update","INSERT DATA {<urn:b> <urn:p> <urn:o>}").statusCode());
+            assertTrue(f.query("?s <urn:p> <urn:o>",false).body().contains("urn:b"));
+            assertEquals(204,f.request("POST","/queryrdf","application/x-www-form-urlencoded","query="+encode("DELETE DATA {<urn:b> <urn:p> <urn:o>}")).statusCode());
+            assertFalse(f.query("?s <urn:p> <urn:o>",false).body().contains("urn:b"));
+        }
+    }
+    @Test void namedGraphLifecycleIncludesEmptyGraphsAndDefaultIsolation() throws Exception {
+        try(var f=new Fixture()) {
+            String path="/statements?graph=urn:g";
+            assertEquals(404,f.get(path).statusCode());
+            assertEquals(201,f.request("PUT",path,"text/turtle",TRIPLE).statusCode());
+            assertTrue(f.get(path).body().contains(TRIPLE));assertEquals("",f.get("/statements?default").body());
+            assertEquals(200,f.request("HEAD",path,null,"").statusCode());
+            assertEquals(204,f.request("PUT",path,"text/turtle","").statusCode());assertEquals(200,f.get(path).statusCode());assertEquals("",f.get(path).body());
+            assertEquals(204,f.request("POST","/loadrdf?format=turtle&graph=urn:g",null,TRIPLE).statusCode());
+            assertTrue(f.query("GRAPH <urn:g> {?s <urn:p> <urn:o>}",false).body().contains("urn:s"));
+            assertEquals(204,f.request("DELETE",path,null,"").statusCode());assertEquals(404,f.get(path).statusCode());
+            assertEquals(404,f.request("DELETE",path,null,"").statusCode());
+            assertEquals(204,f.request("DELETE","/statements?default",null,"").statusCode());assertEquals(200,f.get("/statements?default").statusCode());
+        }
+    }
+    @Test void invalidAndUnsupportedBatchesDoNotPartiallyWrite() throws Exception {
+        try(var f=new Fixture()) {
+            assertEquals(400,f.request("POST","/loadrdf","text/turtle",TRIPLE+" broken").statusCode());
+            assertEquals(501,f.request("POST","/update","application/sparql-update","INSERT DATA {"+TRIPLE+"}; DELETE WHERE {?s ?p ?o}").statusCode());
+            assertEquals(405,f.get("/queryrdf?query="+encode("INSERT DATA {"+TRIPLE+"}")).statusCode());
+            assertEquals(400,f.request("POST","/update","application/sparql-update","INSERT DATA {"+TRIPLE+"}; broken").statusCode());
+            assertEquals("",f.get("/statements?default").body());
+            assertEquals(400,f.get("/statements?default&graph=urn:g").statusCode());
+        }
+    }
+    @Test void inferenceIsOptInAndDeletionRetractsDerivedResults() throws Exception {
+        String r="http://www.w3.org/2000/01/rdf-schema#",type="http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+        String schema="<urn:A> <"+r+"subClassOf> <urn:B> .";
+        try(var f=new Fixture()) {
+            assertEquals(204,f.request("POST","/loadrdf","text/turtle",schema+"<urn:x> <"+type+"> <urn:A> .").statusCode());
+            String pattern="?s a <urn:B>";
+            assertFalse(f.query(pattern,false).body().contains("urn:x"));
+            var inferred=f.query(pattern,true);assertEquals(200,inferred.statusCode());assertTrue(inferred.body().contains("urn:x"));
+            assertTrue(f.get("/statements?default&query.infer=true").body().contains("<urn:x> <"+type+"> <urn:B>"));
+            assertEquals(204,f.request("POST","/update","application/x-www-form-urlencoded","update="+encode("DELETE DATA {"+schema+"}")).statusCode());
+            assertFalse(f.query(pattern,true).body().contains("urn:x"));
+        }
+    }
+    @Test void persistentNativeStoreSurvivesServerRestart() throws Exception {
+        String path=dir.resolve("server.mv").toString();
+        try(var f=new Fixture("store.path",path)){assertEquals(204,f.request("POST","/loadrdf","application/n-triples",TRIPLE).statusCode());}
+        try(var f=new Fixture("store.path",path)){assertTrue(f.get("/statements?default").body().contains(TRIPLE));}
+    }
+    @Test void disabledFeaturesAndExternalSourcesRejectWrites() throws Exception {
+        try(var f=new Fixture("store.writes-enabled","false","inference.enabled","false")) {
+            assertEquals(403,f.request("POST","/loadrdf","text/turtle",TRIPLE).statusCode());
+            assertEquals(403,f.request("POST","/update","application/sparql-update","INSERT DATA {}").statusCode());
+            assertEquals(403,f.request("DELETE","/statements?default",null,"").statusCode());
+            assertEquals(501,f.query("?s ?p ?o",true).statusCode());
+        }
+        var file=dir.resolve("source.csv");Files.writeString(file,"id,name\n1,Ada\n");
+        try(var f=new Fixture("source.file",file.toString())) {
+            assertEquals(501,f.request("POST","/loadrdf","text/turtle",TRIPLE).statusCode());
+            assertEquals(501,f.request("POST","/update","application/sparql-update","INSERT DATA {"+TRIPLE+"}").statusCode());
+            assertEquals(501,f.query("?s ?p ?o",true).statusCode());
+            assertEquals("id,name\n1,Ada\n",Files.readString(file));
+        }
+    }
+    @Test void documentLimitsAndGraphResponseLimitsFailWithoutPartialSuccess() throws Exception {
+        try(var f=new Fixture("server.max-request-bytes","32")) {
+            assertEquals(413,f.request("POST","/loadrdf","text/turtle",TRIPLE.repeat(3)).statusCode());
+            assertEquals("",f.get("/statements?default").body());
+        }
+        try(var f=new Fixture("server.max-response-bytes","8")) {
+            assertEquals(204,f.request("POST","/loadrdf","text/turtle",TRIPLE).statusCode());
+            assertEquals(507,f.get("/statements?default").statusCode());
+        }
+    }
+    @Test void graphSerializationNegotiatesFormatsAndXmlLoadsUseLegacyDefault() throws Exception {
+        try(var f=new Fixture()) {
+            String xml="<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#' xmlns:u='urn:'><rdf:Description rdf:about='urn:s'><u:p rdf:resource='urn:o'/></rdf:Description></rdf:RDF>";
+            assertEquals(204,f.request("POST","/loadrdf",null,xml).statusCode());
+            var turtle=f.get("/statements?default&format=turtle");assertEquals(200,turtle.statusCode());
+            assertTrue(turtle.headers().firstValue("Content-Type").orElseThrow().startsWith("text/turtle"));
+            var uri=URI.create("http://127.0.0.1:"+f.server.address().getPort()+"/web.rya/statements?default");
+            for(String accept:List.of("application/rdf+xml","image/png","*/*;q=0")) {
+                var request=HttpRequest.newBuilder(uri).header("Accept",accept).timeout(Duration.ofSeconds(5)).GET().build();
+                var response=f.client.send(request,HttpResponse.BodyHandlers.ofString());
+                assertEquals(accept.equals("application/rdf+xml")?200:406,response.statusCode());
+            }
+            assertEquals(415,f.request("POST","/loadrdf","image/png",TRIPLE).statusCode());
+        }
+    }
+    @Test void storeCapacityAndInferenceLimitsReturn507AndPreserveAssertions() throws Exception {
+        try(var f=new Fixture("store.max-quads","1")) {
+            assertEquals(204,f.request("POST","/loadrdf","text/turtle",TRIPLE).statusCode());
+            assertEquals(507,f.request("POST","/loadrdf","text/turtle","<urn:b> <urn:p> <urn:o> .").statusCode());
+            assertEquals(TRIPLE+"\n",f.get("/statements?default").body());
+        }
+    }
+}

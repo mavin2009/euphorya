@@ -6,7 +6,7 @@
     <version>0.1.0-SNAPSHOT</version>
   </parent>
   <artifactId>euphorya-cli</artifactId>
-  <dependencies><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-server</artifactId><version>${project.version}</version></dependency><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-rdf-memory</artifactId><version>${project.version}</version></dependency><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-graph-memory</artifactId><version>${project.version}</version></dependency><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-federation</artifactId><version>${project.version}</version></dependency>
+  <dependencies><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-rdf-store</artifactId><version>${project.version}</version></dependency><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-server</artifactId><version>${project.version}</version></dependency><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-rdf-memory</artifactId><version>${project.version}</version></dependency><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-graph-memory</artifactId><version>${project.version}</version></dependency><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-federation</artifactId><version>${project.version}</version></dependency>
     <dependency>
       <groupId>io.euphorya</groupId>
       <artifactId>euphorya-engine</artifactId>

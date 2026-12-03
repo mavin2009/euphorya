@@ -5,6 +5,10 @@ import io.euphorya.algebra.QueryRequest;
 import io.euphorya.engine.*;
 import io.euphorya.planner.Explain;
 import io.euphorya.source.QueryBudget;
+import io.euphorya.source.RdfGraphStore;
+import io.euphorya.model.*;
+import io.euphorya.rdf.io.RdfDocuments;
+import io.euphorya.sparql.SparqlUpdates;
 import io.euphorya.server.internal.http.SparqlResults;
 import java.io.*;
 import java.net.*;
@@ -14,13 +18,22 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Embeddable web.rya read profile. Open/use/close source sessions on the same request thread. */
+/** Embeddable web.rya endpoint profile. Open/use/close source sessions on the same request thread. */
 public final class RyaHttpServer implements AutoCloseable {
     public interface Session extends AutoCloseable {
         EuphoryaEngine engine();
+        default EuphoryaEngine engine(boolean inference) {
+            if (inference) throw new UnsupportedOperationException("Inference unavailable for this source");
+            return engine();
+        }
+        default RdfGraphStore.Snapshot snapshot(boolean inference) { throw new UnsupportedOperationException("Graph access unavailable"); }
+        default RdfGraphStore.MutationResult apply(List<RdfChange> changes) { throw new UnsupportedOperationException("Read-only source"); }
         @Override void close();
     }
-    @FunctionalInterface public interface Sessions { Session open(QueryBudget budget); }
+    @FunctionalInterface public interface Sessions extends AutoCloseable {
+        Session open(QueryBudget budget);
+        @Override default void close() {}
+    }
     private final ServerConfiguration config;
     private final Sessions sessions;
     private final HttpServer server;
@@ -59,12 +72,14 @@ public final class RyaHttpServer implements AutoCloseable {
                         + "<body><h1>SPARQL query</h1><form method=\"get\" action=\"" + config.queryEndpoint()
                         + "\"><textarea name=\"query\" rows=\"12\" cols=\"80\">SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 100</textarea>"
                         + "<select name=\"query.resultformat\"><option>xml</option><option>json</option></select><button>Run query</button></form>"
-                        + "<p>Read-only SELECT profile. RDF loading, updates, inference and visibility controls are not implemented.</p></body></html>";
+                        + "<p>SELECT queries; native stores also support RDF loading, data updates and optional RDFS inference.</p></body></html>";
                 send(exchange, 200, "text/html", form.getBytes(StandardCharsets.UTF_8)); return;
             }
             if (path.equals(config.loadEndpoint())) {
-                method(exchange, "POST"); throw new HttpFailure(501, "RDF loading is not implemented; configure a read source");
+                load(exchange, budget); return;
             }
+            if (path.equals(config.graphEndpoint())) { graph(exchange, budget); return; }
+            if (path.equals(config.updateEndpoint())) { update(exchange, budget); return; }
             if (!path.equals(config.queryEndpoint())) throw new HttpFailure(404, "Unknown endpoint");
             method(exchange, "GET", "POST");
             var parameters = parameters(exchange);
@@ -73,11 +88,17 @@ public final class RyaHttpServer implements AutoCloseable {
                     throw new HttpFailure(400, "Unsupported query parameter");
                 if (Set.of("query.auth", "conf.cv", "callback", "padding").contains(key) && !parameters.get(key).isEmpty())
                     throw new HttpFailure(501, "Authorization, visibility and JSONP parameters are not implemented");
-                if ((key.equals("query.infer") || key.equals("nullout")) && !parameters.get(key).equalsIgnoreCase("false"))
-                    throw new HttpFailure(501, "Inference and nullout modes are not implemented");
+                if (key.equals("nullout") && !parameters.get(key).equalsIgnoreCase("false"))
+                    throw new HttpFailure(501, "Nullout is not implemented");
             }
             String query = parameters.get("query");
             if (query == null || query.isBlank()) throw new HttpFailure(400, "A nonempty query parameter is required");
+            boolean infer = inference(parameters);
+            if (SparqlUpdates.isUpdate(query, config.baseIri())) {
+                method(exchange, "POST");
+                if (infer) throw new HttpFailure(400, "Inference cannot be requested for a mutation");
+                applyUpdate(exchange, query, budget); return;
+            }
             String requested = parameters.get("query.resultformat");
             Format format;
             if (requested == null) format = negotiated(exchange.getRequestHeaders().getFirst("Accept"));
@@ -86,13 +107,16 @@ public final class RyaHttpServer implements AutoCloseable {
             else throw new HttpFailure(406, "Use XML or JSON query results");
             byte[] body;
             try (var session = sessions.open(budget)) {
-                var prepared = session.engine().prepare(QueryRequest.sparql(query, config.baseIri()), budget);
+                var prepared = session.engine(infer).prepare(QueryRequest.sparql(query, config.baseIri()), budget);
                 if (config.displayQueryPlan()) System.getLogger(RyaHttpServer.class.getName()).log(System.Logger.Level.INFO, Explain.text(prepared.plan().root()));
                 body = SparqlResults.write(prepared, budget, format.json(), config.maxResponseBytes());
             }
             budget.check();
             send(exchange, 200, format.media(), body);
         } catch (HttpFailure failure) { error(exchange, failure.status, failure.getMessage()); }
+        catch (RdfGraphStore.MissingGraph failure) { error(exchange, 404, "Graph does not exist"); }
+        catch (RdfGraphStore.LimitExceeded failure) { error(exchange, 507, "Native store exceeds configured resource limit"); }
+        catch (RdfDocuments.LimitExceeded failure) { error(exchange, 507, "RDF operation exceeds configured resource limit"); }
         catch (PreparationOverloadedException failure) { error(exchange, 503, "Query preparation capacity exhausted"); }
         catch (SparqlResults.LimitExceeded failure) { error(exchange, 507, "Result exceeds configured response limit; add LIMIT"); }
         catch (UnsupportedOperationException failure) { error(exchange, 501, "Query requires an unsupported feature"); }
@@ -103,10 +127,103 @@ public final class RyaHttpServer implements AutoCloseable {
             if (admitted) permits.release(); exchange.close();
         }
     }
+    private void writable() {
+        if (!config.writesEnabled()) throw new HttpFailure(403, "Writes are disabled");
+    }
+    private boolean inference(Map<String,String> parameters) {
+        String value = parameters.getOrDefault("query.infer", "false");
+        if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) throw new HttpFailure(400, "query.infer must be true or false");
+        boolean infer = Boolean.parseBoolean(value);
+        if (infer && !config.inferenceEnabled()) throw new HttpFailure(501, "Inference is disabled");
+        return infer;
+    }
+    private Map<String,String> uriParameters(HttpExchange exchange) {
+        String raw = exchange.getRequestURI().getRawQuery();
+        if (raw != null && raw.getBytes(StandardCharsets.UTF_8).length > config.maxRequestBytes()) throw new HttpFailure(413, "Request exceeds configured limit");
+        var result = new HashMap<String,String>(); decode(raw, result); return result;
+    }
+    private static void keys(Map<String,String> parameters, String... allowed) {
+        for (String key : parameters.keySet()) if (!List.of(allowed).contains(key)) throw new HttpFailure(400, "Unsupported request parameter");
+    }
+    private byte[] rdfBody(HttpExchange exchange) throws IOException {
+        String query = exchange.getRequestURI().getRawQuery();
+        int available = config.maxRequestBytes() - (query == null ? 0 : query.getBytes(StandardCharsets.UTF_8).length);
+        byte[] bytes = exchange.getRequestBody().readNBytes(available + 1);
+        if (bytes.length > available) throw new HttpFailure(413, "Request exceeds configured limit");
+        return bytes;
+    }
+    private List<Quad> document(HttpExchange exchange, Map<String,String> parameters, QueryBudget budget) throws IOException {
+        String format = parameters.getOrDefault("format", Optional.ofNullable(exchange.getRequestHeaders().getFirst("Content-Type")).orElse("rdfxml").split(";",2)[0]);
+        try { RdfDocuments.mediaType(format); }
+        catch (UnsupportedOperationException unsupported) { throw new HttpFailure(415, "Unsupported RDF media type"); }
+        return RdfDocuments.parse(rdfBody(exchange), format, config.baseIri(), budget.memoryBytes(), config.maxQuads(), budget::check);
+    }
+    private void load(HttpExchange exchange, QueryBudget budget) throws IOException {
+        method(exchange, "POST"); writable();
+        var parameters = uriParameters(exchange); keys(parameters, "format", "graph", "conf.cv");
+        if (!parameters.getOrDefault("conf.cv", "").isEmpty()) throw new HttpFailure(501, "Visibility controls are unavailable");
+        var quads = document(exchange, parameters, budget);
+        var change = parameters.containsKey("graph") ? new RdfChange(RdfChange.Kind.MERGE_GRAPH,
+                Optional.of(new Term.Iri(parameters.get("graph"))), quads) : RdfChange.add(quads);
+        try (var session = sessions.open(budget)) { session.apply(List.of(change)); }
+        send(exchange, 204, "text/plain", new byte[0]);
+    }
+    private void update(HttpExchange exchange, QueryBudget budget) throws IOException {
+        method(exchange, "POST"); writable();
+        var parameters = parameters(exchange); keys(parameters, "query", "update");
+        if (parameters.containsKey("query") && parameters.containsKey("update")) throw new HttpFailure(400, "Only one update payload is allowed");
+        String text = parameters.getOrDefault("update", parameters.get("query"));
+        if (text == null || text.isBlank()) throw new HttpFailure(400, "An update is required");
+        applyUpdate(exchange, text, budget);
+    }
+    private void applyUpdate(HttpExchange exchange, String text, QueryBudget budget) throws IOException {
+        writable();
+        var changes = SparqlUpdates.parse(text, config.baseIri(), budget.memoryBytes(), config.maxQuads(), budget::check);
+        try (var session = sessions.open(budget)) { session.apply(changes); }
+        send(exchange, 204, "text/plain", new byte[0]);
+    }
+    private void graph(HttpExchange exchange, QueryBudget budget) throws IOException {
+        method(exchange, "GET", "HEAD", "POST", "PUT", "DELETE");
+        var parameters = uriParameters(exchange); keys(parameters, "default", "graph", "format", "query.infer");
+        if (parameters.containsKey("default") == parameters.containsKey("graph") || !parameters.getOrDefault("default", "").isEmpty())
+            throw new HttpFailure(400, "Select exactly one default or named graph");
+        Optional<Term.Iri> target = parameters.containsKey("graph") ? Optional.of(new Term.Iri(parameters.get("graph"))) : Optional.empty();
+        boolean infer = inference(parameters);
+        String verb = exchange.getRequestMethod();
+        if (verb.equals("GET") || verb.equals("HEAD")) {
+            String media;
+            if (parameters.containsKey("format")) {
+                try { media = RdfDocuments.mediaType(parameters.get("format")); }
+                catch (UnsupportedOperationException unsupported) { throw new HttpFailure(406, "Unsupported graph response format"); }
+            } else media = negotiatedMedia(exchange.getRequestHeaders().getFirst("Accept"),
+                    List.of("application/n-triples", "text/turtle", "application/rdf+xml", "application/n-quads", "application/trig"));
+            byte[] body;
+            try (var session = sessions.open(budget)) {
+                var snapshot = session.snapshot(infer);
+                if (!snapshot.graphs().contains(target)) throw new RdfGraphStore.MissingGraph();
+                var triples = new ArrayList<Quad>();
+                for (var quad : snapshot.quads()) { budget.check(); if (quad.graph().equals(target.map(t -> (Term)t)))
+                    triples.add(new Quad(Optional.empty(), quad.subject(), quad.predicate(), quad.object())); }
+                body = RdfDocuments.write(triples, media, config.maxResponseBytes(), budget::check);
+            }
+            send(exchange, 200, media, body); return;
+        }
+        writable();
+        if (infer) throw new HttpFailure(400, "Inference cannot be requested for a mutation");
+        var kind = switch (verb) { case "POST" -> RdfChange.Kind.MERGE_GRAPH; case "PUT" -> RdfChange.Kind.REPLACE_GRAPH; default -> RdfChange.Kind.DROP_GRAPH; };
+        var quads = verb.equals("DELETE") ? List.<Quad>of() : document(exchange, parameters, budget);
+        RdfGraphStore.MutationResult result;
+        try (var session = sessions.open(budget)) { result = session.apply(List.of(new RdfChange(kind, target, quads))); }
+        send(exchange, !verb.equals("DELETE") && !result.graphExisted() ? 201 : 204, "text/plain", new byte[0]);
+    }
     private record Format(boolean json, String media) {}
     private record Accept(String media, double quality) {}
     private static Format negotiated(String accept) {
-        if (accept == null || accept.isBlank()) return new Format(false, "text/xml");
+        String media = negotiatedMedia(accept, List.of("text/xml", "application/sparql-results+xml", "application/xml", "application/json", "application/sparql-results+json"));
+        return new Format(media.endsWith("json"), media);
+    }
+    private static String negotiatedMedia(String accept, List<String> supported) {
+        if (accept == null || accept.isBlank()) return supported.getFirst();
         var ranges = new ArrayList<Accept>();
         for (String part : accept.split(",")) {
             var pieces = part.trim().toLowerCase(Locale.ROOT).split(";"); double quality = 1;
@@ -117,17 +234,17 @@ public final class RyaHttpServer implements AutoCloseable {
             if (!Double.isFinite(quality) || quality < 0 || quality > 1) throw new HttpFailure(400, "Invalid Accept header");
             ranges.add(new Accept(pieces[0], quality));
         }
-        Format selected = null; double best = 0;
-        for (String media : List.of("text/xml", "application/sparql-results+xml", "application/xml", "application/json", "application/sparql-results+json")) {
+        String selected = null; double best = 0;
+        for (String media : supported) {
             int specificity = -1; double quality = 0;
             for (var range : ranges) {
                 int score = range.media().equals(media) ? 2 : range.media().equals(media.split("/")[0] + "/*") ? 1 : range.media().equals("*/*") ? 0 : -1;
                 if (score > specificity) { specificity = score; quality = range.quality(); }
                 else if (score >= 0 && score == specificity) quality = Math.max(quality, range.quality());
             }
-            if (specificity >= 0 && quality > best) { best = quality; selected = new Format(media.endsWith("json"), media); }
+            if (specificity >= 0 && quality > best) { best = quality; selected = media; }
         }
-        if (selected == null) throw new HttpFailure(406, "Use XML or JSON query results");
+        if (selected == null) throw new HttpFailure(406, "No acceptable response media type");
         return selected;
     }
     private Map<String,String> parameters(HttpExchange exchange) throws IOException {
@@ -142,7 +259,7 @@ public final class RyaHttpServer implements AutoCloseable {
             String type = Optional.ofNullable(exchange.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].trim().toLowerCase(Locale.ROOT);
             String text = utf8(body);
             if (type.equals("application/x-www-form-urlencoded")) decode(text, result);
-            else if (type.equals("application/sparql-query")) put(result, "query", text);
+            else if (type.equals("application/sparql-query") || type.equals("application/sparql-update")) put(result, "query", text);
             else throw new HttpFailure(415, "Use application/x-www-form-urlencoded or application/sparql-query");
         }
         return result;
@@ -190,9 +307,10 @@ public final class RyaHttpServer implements AutoCloseable {
         exchange.getResponseHeaders().set("Content-Type", type + "; charset=utf-8");
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-        exchange.sendResponseHeaders(status, body.length); exchange.getResponseBody().write(body);
+        if (status == 204 || exchange.getRequestMethod().equals("HEAD")) exchange.sendResponseHeaders(status, -1);
+        else { exchange.sendResponseHeaders(status, body.length); exchange.getResponseBody().write(body); }
     }
     @Override public void close() {
-        if (closed.compareAndSet(false, true)) { server.stop(0); executor.shutdownNow(); deadlines.shutdownNow(); }
+        if (closed.compareAndSet(false, true)) { server.stop(0); executor.shutdownNow(); deadlines.shutdownNow(); sessions.close(); }
     }
 }

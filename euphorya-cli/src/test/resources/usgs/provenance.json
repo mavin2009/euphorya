@@ -1,0 +1,9 @@
+{
+  "source_url": "https://earthquake.usgs.gov/fdsnws/event/1/query?format=csv&starttime=2024-01-01&endtime=2024-01-02&orderby=time-asc",
+  "retrieved_utc": "2026-12-03T21:53:08.789014+00:00",
+  "description": "USGS earthquake catalog for January 1, 2024 UTC; original CSV response, including all event types.",
+  "rights_url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+  "sha256": "d0939e9725c358c3b4b419f6797d24552caf03f2ae34ec1fe5c819c3985b6bdf",
+  "rows": 471,
+  "credit": "U.S. Geological Survey"
+}
