@@ -3,6 +3,7 @@ import io.euphorya.engine.internal.compile.SelectCompiler;
 import io.euphorya.engine.internal.compile.QueryTemplate;
 import io.euphorya.engine.internal.cache.PreparedQueryCache;
 import io.euphorya.engine.internal.cache.PlanMetadataWeight;
+import io.euphorya.engine.internal.admission.CompilationAdmission;
 
 import io.euphorya.algebra.*;
 import io.euphorya.cypher.CypherFrontend;
@@ -30,6 +31,7 @@ public final class EuphoryaEngine {
     private final PropertyGraphSource graph;
     private final PreparedQueryCache<QueryRequest, QueryTemplate> templates;
     private final PlanCachePolicy cachePolicy;
+    private final CompilationAdmission admission;
     private record SelectKey(QueryRequest request, PlanningVersion version, PlannerOptions options) {}
     private record CypherKey(QueryRequest request, PlanningVersion version) {}
     private final PreparedQueryCache<SelectKey, PreparedSelect> cache;
@@ -45,18 +47,26 @@ public final class EuphoryaEngine {
     public EuphoryaEngine(RdfDataset dataset, PropertyGraphSource graph, PlanCachePolicy policy) {
         this(List.of(new SparqlFrontend(), new CypherFrontend()), dataset, graph, policy);
     }
+    public EuphoryaEngine(RdfDataset dataset, PropertyGraphSource graph, PlanCachePolicy cachePolicy, PreparationPolicy preparationPolicy) {
+        this(List.of(new SparqlFrontend(), new CypherFrontend()), dataset, graph, cachePolicy, preparationPolicy);
+    }
     private EuphoryaEngine(Collection<? extends QueryFrontend> implementations, RdfDataset dataset) { this(implementations,dataset,null); }
     private EuphoryaEngine(Collection<? extends QueryFrontend> implementations, RdfDataset dataset, PropertyGraphSource graph) {
         this(implementations, dataset, graph, PlanCachePolicy.defaults());
     }
     EuphoryaEngine(Collection<? extends QueryFrontend> implementations, RdfDataset dataset, PropertyGraphSource graph, PlanCachePolicy policy) {
+        this(implementations, dataset, graph, policy, PreparationPolicy.defaults());
+    }
+    EuphoryaEngine(Collection<? extends QueryFrontend> implementations, RdfDataset dataset, PropertyGraphSource graph,
+                  PlanCachePolicy policy, PreparationPolicy preparationPolicy) {
+        admission = new CompilationAdmission(preparationPolicy);
         cachePolicy = java.util.Objects.requireNonNull(policy);
         templates = new PreparedQueryCache<>(policy.templates(),
-                (request, template) -> PlanMetadataWeight.template(request, template, policy.templates().maxEntryBytes()));
+                (request, template) -> PlanMetadataWeight.template(request, template, policy.templates().maxEntryBytes()), admission);
         cache = new PreparedQueryCache<>(policy.sparql(),
-                (key, plan) -> PlanMetadataWeight.sparql(key.request(), key.version(), plan, policy.sparql().maxEntryBytes()));
+                (key, plan) -> PlanMetadataWeight.sparql(key.request(), key.version(), plan, policy.sparql().maxEntryBytes()), admission);
         cypherCache = new PreparedQueryCache<>(policy.cypher(),
-                (key, plan) -> PlanMetadataWeight.cypher(key.request(), key.version(), plan, policy.cypher().maxEntryBytes()));
+                (key, plan) -> PlanMetadataWeight.cypher(key.request(), key.version(), plan, policy.cypher().maxEntryBytes()), admission);
         this.graph=graph;
         this.dataset = dataset;
         var registry = new EnumMap<QueryLanguage, QueryFrontend>(QueryLanguage.class);
@@ -111,7 +121,25 @@ public final class EuphoryaEngine {
     public CacheStats cypherCacheStats() {
         var stats = cypherCache.stats(); return new CacheStats(stats.size(), stats.hits(), stats.misses());
     }
+    /** Shared compilation pressure; cache hits do not consume admission capacity. */
+    public record PreparationStats(int active, int waiting, int peakActive, int peakWaiting,
+                                   long admitted, long rejected, long abandoned) {}
+    public PreparationStats preparationStats() {
+        var stats = admission.stats();
+        return new PreparationStats(stats.active(), stats.waiting(), stats.peakActive(), stats.peakWaiting(),
+                stats.admitted(), stats.rejected(), stats.abandoned());
+    }
     public enum CacheKind { TEMPLATE, SPARQL, CYPHER }
+    /** Lifetime work counters; started includes failed compilations, reuse excludes immediate cache hits. */
+    public record CacheCompilation(long started, long reusedAfterAdmission) {}
+    private static CacheCompilation compilation(PreparedQueryCache.CompilationStats stats) {
+        return new CacheCompilation(stats.started(), stats.reusedAfterAdmission());
+    }
+    public Map<CacheKind, CacheCompilation> compilationStats() {
+        return Map.of(CacheKind.TEMPLATE, compilation(templates.compilationStats()),
+                CacheKind.SPARQL, compilation(cache.compilationStats()),
+                CacheKind.CYPHER, compilation(cypherCache.compilationStats()));
+    }
     public record CacheRetention(int entries, long estimatedBytes, long peakEstimatedBytes, long evictions,
                                  long bypasses, long maxBytes, long maxEntryBytes) {}
     private static CacheRetention retention(PreparedQueryCache.Stats stats, PlanCachePolicy.Limit limit) {

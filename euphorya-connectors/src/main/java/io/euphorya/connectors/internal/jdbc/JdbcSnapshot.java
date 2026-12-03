@@ -83,6 +83,15 @@ final class JdbcSnapshot extends TableSnapshotBase {
             }
         });
     }
+    @Override public TableSource.BatchAccess batchAccess() {
+        check(); return new TableSource.BatchAccess(options.batch().maxRequests());
+    }
+    @Override public CloseableIterator<TableSource.ProbeRow> scanBatch(Set<String> columns,
+            List<Map<String,GraphValue>> probes, QueryBudget budget, QueryMetrics metrics) {
+        check(); budget.check();
+        var request = new io.euphorya.source.support.TableBatchRequest(columns, probes, schema.keySet(), budget, metrics);
+        return ownBatch(new JdbcBatchCursor(request, statements, options, relation, quote, schema, this::check, budget, metrics), budget, metrics);
+    }
     protected void finish() {
         SQLException failure = null;
         try { statements.close(); } catch (SQLException e) { failure = e; }

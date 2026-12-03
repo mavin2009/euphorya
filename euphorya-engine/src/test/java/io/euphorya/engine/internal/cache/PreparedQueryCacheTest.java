@@ -73,6 +73,85 @@ class PreparedQueryCacheTest {
             assertEquals("fresh", cache.get("cold", () -> "fresh")); assertEquals(10, cache.stats().estimatedBytes());
         }
     }
+    @Test void queuedDuplicatesReusePublishedPlansAndHotHitsBypassSaturation() throws Exception {
+        var gate = new io.euphorya.engine.internal.admission.CompilationAdmission(new io.euphorya.engine.PreparationPolicy(1, 1));
+        var cache = new PreparedQueryCache<String, Object>(new PlanCachePolicy.Limit(5, 100, 100), (key, value) -> 10, gate);
+        var hot = cache.get("hot", Object::new);
+        var started = new CountDownLatch(1); var release = new CountDownLatch(1);
+        var waiting = new CountDownLatch(1); var calls = new AtomicInteger();
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var owner = threads.submit(() -> cache.get("cold", () -> {
+                calls.incrementAndGet(); started.countDown(); await(release); return new Object();
+            }));
+            Future<Object> duplicate;
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                duplicate = threads.submit(() -> cache.get("cold", () -> { calls.incrementAndGet(); return new Object(); },
+                        () -> { if (gate.stats().waiting() == 1) waiting.countDown(); }));
+                assertTrue(waiting.await(5, TimeUnit.SECONDS));
+                assertSame(hot, cache.get("hot", Object::new));
+                assertThrows(io.euphorya.engine.PreparationOverloadedException.class, () -> cache.get("overflow", Object::new));
+            } finally { release.countDown(); }
+            assertSame(owner.get(5, TimeUnit.SECONDS), duplicate.get(5, TimeUnit.SECONDS));
+            assertEquals(1, calls.get()); assertEquals(0, gate.stats().active());
+        }
+    }
+
+    @Test void failuresAtCompilationWeighingAndValidationReturnPermits() {
+        var gate = new io.euphorya.engine.internal.admission.CompilationAdmission(new io.euphorya.engine.PreparationPolicy(1, 0));
+        var cache = new PreparedQueryCache<String, Object>(new PlanCachePolicy.Limit(5, 100, 100),
+                (key, value) -> { if (key.equals("weigh")) throw new IllegalStateException("weigh"); return 10; }, gate);
+        assertThrows(IllegalStateException.class, () -> cache.get("compile", () -> { throw new IllegalStateException("compile"); }));
+        assertThrows(IllegalStateException.class, () -> cache.get("weigh", Object::new));
+        var compiled = new java.util.concurrent.atomic.AtomicBoolean();
+        assertThrows(IllegalStateException.class, () -> cache.get("validate", () -> { compiled.set(true); return new Object(); },
+                () -> { if (compiled.get()) throw new IllegalStateException("validate"); }));
+        assertEquals(0, gate.stats().active()); assertEquals(0, cache.stats().size());
+        assertNotNull(cache.get("healthy", Object::new)); assertEquals(0, gate.stats().active());
+    }
+
+    @Test void clearFencesBothActiveAndQueuedMisses() throws Exception {
+        var gate = new io.euphorya.engine.internal.admission.CompilationAdmission(new io.euphorya.engine.PreparationPolicy(1, 1));
+        var cache = new PreparedQueryCache<String, String>(new PlanCachePolicy.Limit(5, 100, 100), (key, value) -> 10, gate);
+        var started = new CountDownLatch(1); var release = new CountDownLatch(1); var waiting = new CountDownLatch(1);
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var owner = threads.submit(() -> cache.get("active", () -> { started.countDown(); await(release); return "active"; }));
+            Future<String> queued;
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                queued = threads.submit(() -> cache.get("queued", () -> "queued", () -> {
+                    if (gate.stats().waiting() == 1) waiting.countDown();
+                }));
+                assertTrue(waiting.await(5, TimeUnit.SECONDS)); cache.clear();
+            } finally { release.countDown(); }
+            assertEquals("active", owner.get(5, TimeUnit.SECONDS)); assertEquals("queued", queued.get(5, TimeUnit.SECONDS));
+            assertEquals(0, cache.stats().size()); assertEquals(2, cache.stats().bypasses());
+            assertEquals(0, gate.stats().active()); assertEquals(0, gate.stats().waiting());
+        }
+    }
+
+    @Test void failedOwnerDoesNotFailTheNextCaller() throws Exception {
+        var gate = new io.euphorya.engine.internal.admission.CompilationAdmission(new io.euphorya.engine.PreparationPolicy(2, 1));
+        var cache = new PreparedQueryCache<String, String>(new PlanCachePolicy.Limit(5, 100, 100), (key, value) -> 10, gate);
+        var started = new CountDownLatch(1); var release = new CountDownLatch(1); var waiting = new CountDownLatch(1);
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var owner = threads.submit(() -> cache.get("same", () -> {
+                started.countDown(); await(release); throw new IllegalStateException("Owner cancelled");
+            }));
+            Future<String> queued;
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                queued = threads.submit(() -> cache.get("same", () -> "healthy", () -> {
+                    if (gate.stats().waiting() == 1) waiting.countDown();
+                }));
+                assertTrue(waiting.await(5, TimeUnit.SECONDS));
+            } finally { release.countDown(); }
+            assertThrows(ExecutionException.class, () -> owner.get(5, TimeUnit.SECONDS));
+            assertEquals("healthy", queued.get(5, TimeUnit.SECONDS));
+            assertEquals(1, cache.stats().size()); assertEquals(0, gate.stats().active());
+        }
+    }
+
     private static void await(CountDownLatch latch) {
         try { if (!latch.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Timed out"); }
         catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw new IllegalStateException(failure); }

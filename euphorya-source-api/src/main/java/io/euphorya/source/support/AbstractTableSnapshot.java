@@ -16,6 +16,19 @@ public abstract class AbstractTableSnapshot implements TableSource.Snapshot {
     }
     protected <T extends CloseableIterator<?>> T track(T cursor) { cursors.add(cursor);return cursor; }
     protected void untrack(CloseableIterator<?> cursor) { cursors.remove(cursor); }
+    @Override public CloseableIterator<TableSource.ProbeRow> scanBatch(Set<String> columns,
+            List<Map<String,GraphValue>> probes, QueryBudget budget, QueryMetrics metrics) {
+        check(); budget.check();
+        return ownBatch(TableSource.Snapshot.super.scanBatch(columns, probes, budget, metrics), budget, metrics);
+    }
+    /** Transfer ownership of a batch cursor into this snapshot, including unopened cursors. */
+    protected CloseableIterator<TableSource.ProbeRow> ownBatch(CloseableIterator<TableSource.ProbeRow> input,
+                                                              QueryBudget budget, QueryMetrics metrics) {
+        return track(new SourceCursor<TableSource.ProbeRow>(budget, metrics) {
+            protected TableSource.ProbeRow fetch() { check(); return input.hasNext() ? input.next() : null; }
+            protected void release() { untrack(this); input.close(); }
+        });
+    }
     protected void finish() {}
     public void close() {
         if(closed) return; closed=true; RuntimeException failure=null;

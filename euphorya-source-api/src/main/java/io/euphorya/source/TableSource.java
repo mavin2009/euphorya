@@ -40,6 +40,19 @@ public interface TableSource {
         public Confidence confidence() { return exactRows.isPresent() ? Confidence.EXACT_SCAN : Confidence.UNKNOWN; }
         public static CardinalityInfo none() { return new CardinalityInfo(OptionalLong.empty(), 0, 0); }
     }
+    /** A physical read may combine up to this many requests; scalar fallback is always available. */
+    record BatchAccess(int maxRequestsPerRead) {
+        public BatchAccess {
+            if (maxRequestsPerRead < 1 || maxRequestsPerRead > 64) throw new IllegalArgumentException("Invalid batch width");
+        }
+    }
+    /** Zero-based input request ordinal; duplicate requests and duplicate rows retain multiplicity. */
+    record ProbeRow(int requestIndex, Map<String,GraphValue> values) {
+        public ProbeRow {
+            if (requestIndex < 0) throw new IllegalArgumentException("Negative request ordinal");
+            values = Map.copyOf(values);
+        }
+    }
     Snapshot open(QueryBudget budget);
     interface Snapshot extends AutoCloseable {
         String version();
@@ -66,6 +79,15 @@ public interface TableSource {
         /** Exact equality is rechecked by mappings. SQL may push it down conservatively. */
         CloseableIterator<Map<String,GraphValue>> scan(Set<String> columns, Map<String,GraphValue> equalities,
                                                      QueryBudget budget, QueryMetrics metrics);
+        default BatchAccess batchAccess() { return new BatchAccess(1); }
+        /** Exact correlated equality probes, at most 64 requests. Each request must bind 1..64 columns.
+         * Missing matches emit no row. Explicit Null matches a null cell; it is not an unbound variable.
+         * Output order is unspecified. Close on early termination; errors never silently retry a partial batch.
+         */
+        default CloseableIterator<ProbeRow> scanBatch(Set<String> columns, List<Map<String,GraphValue>> probes,
+                                                      QueryBudget budget, QueryMetrics metrics) {
+            return io.euphorya.source.support.ScalarTableBatch.open(this, columns, probes, budget, metrics);
+        }
         void close();
     }
 }

@@ -13,7 +13,9 @@ The engine owns its algebra, cost-based planner, and execution runtime. Language
 - **Two graph models:** RDF terms and SPARQL solution bindings alongside property-graph identities, properties, adjacency, and Cypher null semantics.
 - **Cost-based query planning:** bounded bushy join search, projection pruning, hash/nested/indexed joins, bounded lookup reuse, and selective Cypher anchor selection.
 - **Direct source access:** validated CSV type discovery, demand-driven key/offset indexes, JDBC projection and equality pushdown, and optional Parquet column/row-group pruning.
+- **Bounded source probes:** correlated table batches, JDBC combined reads with parameter/SQL limits, and exact scalar fallback for CSV and Parquet.
 - **Adaptive metadata:** completed source scans can correct cardinality estimates; new indexes refresh affected plans while unrelated queries keep their cached plans.
+- **Bounded preparation:** shared compilation limits for both languages, a finite queue, coordination of identical requests, cancellation-aware waiting, and pressure/work counters.
 - **Controlled retention:** independent syntax and physical-plan caches with entry limits, estimated-byte limits, oversized-query bypass, and observable eviction counters.
 - **Storage choice:** a pure-Java MVStore default and an optional RocksDB JNI provider behind a shared ordered-key/value contract.
 - **Executable verification:** end-to-end source/lifecycle tests, pinned standards fixtures, independent Jena comparisons, and module-boundary checks.
@@ -106,6 +108,28 @@ For SQL, use `new JdbcConnector().table(connectionFactory, relation)` to discove
 
 Parquet support is optional. Add the `io.euphorya:euphorya-connectors-parquet` artifact alongside the engine and connectors to register its file provider. The default CLI excludes Parquet/Hadoop dependencies. The current reader supports a flat scalar profile with footer discovery, projection, and conservative row-group pruning.
 
+## Batched source lookups
+
+`TableSource.Snapshot.scanBatch(...)` and `FederatedSession.scanBatch(...)` accept up to 64 equality probes. Every result carries its zero-based `requestIndex`; duplicates retain their multiplicity, and missing matches produce no row. Output order is unspecified. A probe must bind 1–64 columns; explicit `GraphValue.Null.INSTANCE` matches a null cell and is distinct from an unbound graph variable.
+
+```java
+var table = new FederatedSession.Table("lake", "people");
+var probes = List.<Map<String, GraphValue>>of(
+    Map.of("id", new GraphValue.Text("1")),
+    Map.of("id", new GraphValue.Text("2")));
+var metrics = new QueryMetrics();
+try (var matches = session.scanBatch(table, Set.of("name"), probes, budget, metrics)) {
+    matches.forEachRemaining(match ->
+        System.out.println(match.requestIndex() + ": " + match.values()));
+}
+```
+
+JDBC streams correlated `UNION ALL` reads through its existing statement pool. Default `JdbcConnector.BatchOptions` limits each read to 32 requests, 256 parameters, and 32,768 SQL characters; pass custom limits as the fourth `JdbcConnector.Options` argument. `session.batchAccess()` exposes source capabilities. CSV and Parquet use one scalar cursor at a time, retaining their projection, indexing and pruning behavior. Database collation/coercion is checked against exact values locally.
+
+Batch request metadata has a 1 MiB ceiling within the query's remaining accounted memory; output projection is limited to 256 columns. Results stream without a batch result buffer. Close the cursor on early termination; later chunks are opened lazily, and failed partial batches are never silently replayed. SQL/driver buffers and total JVM memory remain outside this request estimate. Counters report `TABLE_BATCHES`, `TABLE_BATCH_REQUESTS`, and attempted `SQL_BATCH_READS` separately.
+
+This source API is executable through the same sessions used by both query languages. Automatic SPARQL/Cypher join batching and its cost model are the next runtime milestone; current query plans continue to use scalar lookups.
+
 ## Architecture
 
 ```mermaid
@@ -144,6 +168,20 @@ A source planning version separates data identity from changing access metadata.
 
 `PlanCachePolicy` controls syntax, SPARQL, and Cypher caches independently. Defaults allow 128 entries each, with estimated metadata budgets of 4 MiB, 8 MiB, and 4 MiB respectively. `engine.cacheRetention()` reports admission pressure; `engine.clearPlanCaches()` releases cached references while caller-held prepared plans remain usable. These estimates exclude source-owned data, compilation scratch, and total JVM memory.
 
+`PreparationPolicy` limits active and waiting compilation stages across all three caches. Defaults allow up to eight active stages (capped by available processors) and 64 waiters per engine. Configure them independently of cache retention:
+
+```java
+var engine = new EuphoryaEngine(rdf, graph,
+    PlanCachePolicy.defaults(), new PreparationPolicy(2, 32));
+var pressure = engine.preparationStats();
+```
+
+Cache hits bypass admission. Cold stages run on the calling thread, and a full queue throws `PreparationOverloadedException`; applications choose their own retry/backoff policy. Waiting callers check their own cancellation and deadline every 25 ms, subject to scheduling. Counters expose current/peak active and waiting stages, admissions, overload rejections, and abandoned waits. Permits cover compilation, metadata weighing, and cache publication, and are released on failures. Identical cache keys in the same cache generation share one active compilation slot: followers wait without occupying compiler capacity, then reuse the published plan. The queue is FIFO among runnable keys, so duplicates waiting for one compiler do not hold up unrelated work. `engine.compilationStats()` reports started compilations (including failures) and reuse after admission separately for syntax, SPARQL, and Cypher.
+
+Coordination retains no extra plan or failure cache. If a result is oversized or evicted before a follower resumes, the follower compiles again; disabled caches allow independent compilation. Each caller validates its own budget and source metadata, and an owner's failure allows another caller to retry using its own compiler. Cache clearing starts a separate generation: older active or waiting work cannot repopulate it.
+
+These are per-engine compilation limits, not execution-concurrency or heap limits. Direct `parse()` calls are outside admission, parsers are not forcibly preempted, and source thread-confinement rules still apply. Syntax and physical planning acquire separate permits so one stage never waits while holding another. Distributed admission, bounded exchanges, spill, and durable graph partitioning remain future milestones.
+
 `session.cardinalities()` exposes exact row-count evidence from successful complete unfiltered scans. Partial, filtered, cancelled, or failed scans do not establish table-wide counts. Query budgets govern cancellation, deadlines, and accounted retained execution state; spill is still pending.
 
 ## Supported scope
@@ -153,21 +191,25 @@ A source planning version separates data identity from changing access metadata.
 | SPARQL | SELECT/BGP, condition-free OPTIONAL, projection, DISTINCT, slices | Full expressions, FILTER, paths, broader algebra, updates |
 | Cypher | Node scans and one fixed relationship, labels/directions, property projection, DISTINCT, slices | WHERE, multi-hop/variable-length traversal, broader clauses and writes |
 | CSV | Full-column type validation, direct reads, bounded adaptive/eager offset indexes | Persistent generation-safe auxiliary indexes and richer predicates |
-| JDBC | Metadata mapping, projected/equality reads, statement reuse, complete-scan cardinality feedback | Broader server/driver qualification, batching, shared snapshot coordination |
+| JDBC | Metadata mapping, projected/equality reads, bounded correlated batches, statement reuse, cardinality feedback | Planner-driven join batching, broader driver qualification, shared snapshot coordination |
 | Parquet | Optional flat scalar reader, projection, row-group pruning | Richer logical types, page/Bloom access, object stores, GeoParquet |
 | Native graph storage | Immutable in-memory RDF/property graphs; tested byte-store providers | Durable graph codecs, restartable indexes, partitioning |
-| Scale | Local streaming execution and bounded metadata/execution state | Bounded compilation admission, distributed exchanges, backpressure, recovery |
+| Scale | Local streaming execution, bounded compilation admission, and bounded metadata/execution state | Distributed exchanges, execution backpressure, spill, recovery |
 
 Unsupported constructs fail explicitly. SPARQL and Cypher retain their own identity, null, bag, and traversal rules throughout planning and execution.
 
 ## Verification
 
-The latest local verification passed **279 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
+The latest local verification passed **311 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
 
 - 28 W3C basic SPARQL cases.
 - Five selected openCypher M23 scenarios.
 - 600 generated SPARQL queries compared with Jena under optimized and baseline configurations.
-- Explicit rejection boundaries, source failure/cleanup probes, storage recovery smoke tests, and concurrent cache tests.
+- Explicit rejection boundaries, source failure/cleanup probes, storage recovery smoke tests, concurrent cache tests, compilation saturation/cancellation probes, same-query compilation coordination, and mixed-language concurrent native graph execution.
+
+In the controlled compilation test, eight simultaneous identical misses invoke one compiler and reuse its retained result for seven followers while unrelated work progresses. The mixed native-graph fixture executes 64 SPARQL/Cypher queries over 1,000-row graphs with exactly four cached compilation stages (two syntax, two physical), versus 128 stages with caching disabled. These are work-count and correctness checks, not production throughput measurements.
+
+A real H2 fixture executes 64 correlated probes in two combined reads instead of 64 scalar reads, with identical result bags across duplicate rows/requests, nulls, composite bindings, empty projections and case-insensitive database collation. CSV and Parquet fallback paths retain exact results and close their cursors and accounted buffers. This verifies the source API; it does not establish faster end-to-end graph queries yet.
 
 This is partial compatibility evidence. Full standards conformance, independent certification, production latency distributions, and distributed-scale performance remain release goals. Run verification locally when needed with `bash scripts/verify-certification.sh`; no GitHub Actions workflow runs automatically.
 

@@ -40,7 +40,7 @@ class CacheRetentionIT {
     @Test void mixedLanguageChurnStaysInsideByteBoundsAndMatchesUncachedExecution() throws Exception {
         try (var session = registration().open(budget())) {
             var rdf = session.rdf("default", null); var graph = session.graph("g");
-            var bounded = new EuphoryaEngine(rdf, graph, policy());
+            var bounded = new EuphoryaEngine(rdf, graph, policy(), new io.euphorya.engine.PreparationPolicy(1, 0));
             var disabled = new EuphoryaEngine(rdf, graph, PlanCachePolicy.disabled());
             var expectedRdf = results(disabled, SPARQL); var expectedGraph = results(disabled, CYPHER);
             for (int i = 0; i < 200; i++) {
@@ -51,6 +51,9 @@ class CacheRetentionIT {
                     assertTrue(stats.peakEstimatedBytes() <= stats.maxBytes());
                 });
             }
+            assertEquals(1, bounded.preparationStats().peakActive());
+            assertEquals(0, bounded.preparationStats().active());
+            assertEquals(0, bounded.preparationStats().rejected());
             for (var entry : bounded.cacheRetention().entrySet()) {
                 var stats = entry.getValue(); assertTrue(stats.evictions() > 0, entry.toString());
                 assertTrue(stats.entries() < 128, "Byte bound should bind before entry count");

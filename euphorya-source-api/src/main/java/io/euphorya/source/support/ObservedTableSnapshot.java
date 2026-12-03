@@ -114,5 +114,12 @@ public final class ObservedTableSnapshot extends AbstractTableSnapshot {
             }
         });
     }
+    @Override public TableSource.BatchAccess batchAccess() { check(); return delegate.batchAccess(); }
+    @Override public CloseableIterator<TableSource.ProbeRow> scanBatch(Set<String> columns,
+            List<Map<String,GraphValue>> probes, QueryBudget budget, QueryMetrics metrics) {
+        check(); budget.check();
+        // Every probe is filtered. Its completion is not a table cardinality observation.
+        return ownBatch(delegate.scanBatch(columns, probes, budget, metrics), budget, metrics);
+    }
     @Override protected void finish() { delegate.close(); }
 }

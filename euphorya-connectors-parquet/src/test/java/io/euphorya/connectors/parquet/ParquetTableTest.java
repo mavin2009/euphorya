@@ -89,6 +89,29 @@ class ParquetTableTest {
         }
         assertThrows(IllegalStateException.class,()->table.open(budget()));
     }
+    @Test void batchFallbackPreservesProjectionNullsDuplicatesAndPruning() throws Exception {
+        var path = fixture("batch.parquet", CompressionCodecName.UNCOMPRESSED);
+        var probes = List.of(Map.<String,GraphValue>of("id", new GraphValue.Integer(42)),
+                Map.<String,GraphValue>of("name", GraphValue.Null.INSTANCE),
+                Map.<String,GraphValue>of("id", new GraphValue.Integer(42)),
+                Map.<String,GraphValue>of("id", new GraphValue.Integer(1000)));
+        try (var snapshot = ParquetTableSource.discover(path, budget()).open(budget())) {
+            var expected = new ArrayList<TableSource.ProbeRow>();
+            for (int i = 0; i < probes.size(); i++) {
+                int index = i;
+                read(snapshot, Set.of("name"), probes.get(i), new QueryMetrics())
+                        .forEach(row -> expected.add(new TableSource.ProbeRow(index, row)));
+            }
+            var metrics = new QueryMetrics(); var actual = new ArrayList<TableSource.ProbeRow>();
+            try (var cursor = snapshot.scanBatch(Set.of("name"), probes, budget(), metrics)) {
+                cursor.forEachRemaining(actual::add);
+            }
+            assertEquals(expected, actual); assertEquals(17, actual.size());
+            assertEquals(1, snapshot.batchAccess().maxRequestsPerRead());
+            assertTrue(metrics.count(ROW_GROUPS_SKIPPED) > 0);
+            assertEquals(0, metrics.retainedBytes()); assertEquals(metrics.count(CURSORS_OPENED), metrics.count(CURSORS_CLOSED));
+        }
+    }
     @Test void unsupportedLogicalTypesAndTruncatedFilesFailExplicitly() throws Exception {
         var path=dir.resolve("date.parquet");var type=MessageTypeParser.parseMessageType("message rows { required int64 id; optional int32 day (DATE); }");
         try(var writer=ExampleParquetWriter.builder(new LocalOutputFile(path)).withType(type).withCompressionCodec(CompressionCodecName.UNCOMPRESSED).build()) {

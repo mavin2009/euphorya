@@ -10,8 +10,20 @@ import java.util.Map;
 public final class JdbcConnector extends ConnectorStub {
     @Override public SourceSpec.Kind kind() { return SourceSpec.Kind.JDBC; }
     @FunctionalInterface public interface Connections { Connection open() throws SQLException; }
-    public record Options(int fetchSize, int maxStatements, boolean reuseStatements) {
+    public record BatchOptions(int maxRequests, int maxParameters, int maxSqlChars) {
+        public BatchOptions {
+            if (maxRequests < 1 || maxRequests > 64 || maxParameters < 1 || maxParameters > 4096
+                    || maxSqlChars < 256 || maxSqlChars > 1_048_576)
+                throw new IllegalArgumentException("Invalid JDBC batch limits");
+        }
+        public static BatchOptions defaults() { return new BatchOptions(32, 256, 32_768); }
+    }
+    public record Options(int fetchSize, int maxStatements, boolean reuseStatements, BatchOptions batch) {
+        public Options(int fetchSize, int maxStatements, boolean reuseStatements) {
+            this(fetchSize, maxStatements, reuseStatements, BatchOptions.defaults());
+        }
         public Options {
+            java.util.Objects.requireNonNull(batch);
             if (fetchSize < 1 || fetchSize > 100_000 || maxStatements < 1 || maxStatements > 1024)
                 throw new IllegalArgumentException("Invalid JDBC fetch/statement limits");
         }
