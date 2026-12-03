@@ -38,6 +38,14 @@ public final class JoinEstimator {
                 double cost = cap(left.cost() + path.lookupSetupCost() + left.rows() * path.lookupCost() + rows);
                 if (cost < best.cost()) best = new PhysicalPlan.Join(left, new PhysicalPlan.Scan(scan.relation(), path),
                         PhysicalPlan.Algorithm.INDEX_NESTED_LOOP, rows, cost, ndv, PhysicalPlan.BuildSide.NONE, left.peakMemoryBytes());
+                double batchBytes = Math.min(left.rows(),path.batchSize()) * (4d*left.rowBytes()+1024d);
+                double batchCost = cap(left.cost()+path.lookupSetupCost()+Math.ceil(left.rows()/path.batchSize())*path.batchLookupCost()+rows);
+                if (options.batchedJoins() && path.batchSize()>1 && left.rows()>1
+                        && batchBytes<=Math.min(1L<<20,options.memoryBytes()/8)
+                        && batchBytes+left.peakMemoryBytes()<=options.memoryBytes() && batchCost<best.cost())
+                    best = new PhysicalPlan.Join(left,new PhysicalPlan.Scan(scan.relation(),path),
+                            PhysicalPlan.Algorithm.BATCHED_INDEX_NESTED_LOOP,rows,batchCost,ndv,
+                            PhysicalPlan.BuildSide.NONE,batchBytes+left.peakMemoryBytes());
                 // Reuse is keyed by ALL shared variables, not merely the chosen index key.
                 double keys = 1;
                 for (String variable : shared) keys = Math.min(left.rows(), keys * left.distinct().getOrDefault(variable, left.rows()));

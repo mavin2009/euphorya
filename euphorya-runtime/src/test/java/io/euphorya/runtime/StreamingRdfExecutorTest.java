@@ -42,7 +42,7 @@ class StreamingRdfExecutorTest {
         return new StreamingRdfExecutor(Map.of("l",source(List.of(row("a"),row("a"),row("b"))),"r",source(List.of(row("a"),row("a"),row("c")))));
     }
     @Test void allJoinAlgorithmsPreserveBagsAndCloseResources() {
-        for(var algorithm:List.of(PhysicalPlan.Algorithm.HASH,PhysicalPlan.Algorithm.NESTED_LOOP,PhysicalPlan.Algorithm.INDEX_NESTED_LOOP,PhysicalPlan.Algorithm.MEMOIZED_INDEX_NESTED_LOOP)) {
+        for(var algorithm:List.of(PhysicalPlan.Algorithm.HASH,PhysicalPlan.Algorithm.NESTED_LOOP,PhysicalPlan.Algorithm.INDEX_NESTED_LOOP,PhysicalPlan.Algorithm.MEMOIZED_INDEX_NESTED_LOOP,PhysicalPlan.Algorithm.BATCHED_INDEX_NESTED_LOOP)) {
             try(var execution=executor().execute(plan(algorithm),budget(1L<<20,new AtomicBoolean()))) {
                 var results=new ArrayList<QueryRow>(); execution.forEachRemaining(results::add);
                 assertEquals(List.of(row("a"),row("a"),row("a"),row("a")),results);

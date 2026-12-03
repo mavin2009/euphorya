@@ -16,12 +16,16 @@ final class JdbcSnapshot extends TableSnapshotBase {
     private final String relation, quote, version = UUID.randomUUID().toString();
     private final JdbcConnector.Options options;
     private final JdbcStatementPool statements;
+    private final Set<String> uniqueLookupColumns;
 
     JdbcSnapshot(Connection connection, String relation, Map<String,TableSource.Type> schema,
-                 String quote, JdbcConnector.Options options) {
+                 String quote, JdbcConnector.Options options, Set<String> uniqueLookupColumns) {
         super(schema); this.connection = connection; this.relation = relation; this.quote = quote; this.options = options;
+        this.uniqueLookupColumns = Set.copyOf(uniqueLookupColumns);
         statements = new JdbcStatementPool(connection, options.maxStatements(), options.reuseStatements());
     }
+    public Set<String> indexedColumns() { check(); return uniqueLookupColumns; }
+    public double estimatedLookupRows(String column) { check(); return uniqueLookupColumns.contains(column) ? 1 : estimatedRows(); }
     public TableSource.Consistency consistency() { return TableSource.Consistency.SOURCE_TRANSACTION; }
     public Optional<DataVersion> dataVersion() {
         check();

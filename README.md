@@ -223,7 +223,11 @@ JDBC streams correlated `UNION ALL` reads through its existing statement pool. D
 
 Batch request metadata has a 1 MiB ceiling within the query's remaining accounted memory; output projection is limited to 256 columns. Results stream without a batch result buffer. Close the cursor on early termination; later chunks are opened lazily, and failed partial batches are never silently replayed. SQL/driver buffers and total JVM memory remain outside this request estimate. Counters report `TABLE_BATCHES`, `TABLE_BATCH_REQUESTS`, and attempted `SQL_BATCH_READS` separately.
 
-This source API is executable through the same sessions used by both query languages. Automatic SPARQL/Cypher join batching and its cost model are the next runtime milestone; current query plans continue to use scalar lookups.
+This source API is executable through the same sessions used by both query languages. The SPARQL planner now compares bounded batch index joins against hash, scalar and memoized joins. Eligible single-branch virtual RDF mappings pass correlated probes directly into JDBC; snapshot metadata advertises single-column primary-key access without claiming selectivity for composite keys. Set `PlannerOptions.batchedJoins` to false for scalar/hash comparisons. Native unions, multiple contributing mappings, OPTIONAL and Cypher joins retain their existing execution paths.
+
+Batch joins retain at most 64 outer rows (normally 32 for JDBC), use a memory-aware window and stream matching results. Request metadata and RDF deduplication share the query memory budget; underestimated or oversized rows fail cleanly when that budget is exhausted. Every shared RDF variable is rechecked, duplicate requests retain multiplicity, and LIMIT/cancellation closes active readers. `RDF_BATCHES`, `RDF_BATCH_REQUESTS` and `BATCH_JOIN_INPUT_ROWS` expose this execution separately from physical SQL reads.
+
+The CSV-to-H2 regression first observes CSV cardinality, then compares the same 64-row join with batching disabled/enabled: **64 scalar SQL reads versus two combined SQL reads**, with identical result bags and zero retained bytes after completion. This is a work-count regression, not a production latency claim.
 
 ## Architecture
 
@@ -351,7 +355,7 @@ These are per-engine compilation limits, not execution-concurrency or heap limit
 | SPARQL | SELECT/BGP, condition-free OPTIONAL, projection, DISTINCT, slices; native HTTP INSERT/DELETE DATA | Full expressions, FILTER, paths, broader algebra and update operations |
 | Cypher | Node scans and one fixed relationship, labels/directions, property projection, DISTINCT, slices | WHERE, multi-hop/variable-length traversal, broader clauses and writes |
 | CSV | Full-column type validation, direct reads, bounded adaptive/eager offset indexes | Persistent generation-safe auxiliary indexes and richer predicates |
-| JDBC | Metadata mapping, projected/equality reads, bounded correlated batches, statement reuse, cardinality feedback | Planner-driven join batching, broader driver qualification, shared snapshot coordination |
+| JDBC | Metadata mapping, projected/equality reads, bounded correlated batches, statement reuse, cardinality feedback | Cypher join batching, broader driver qualification, shared snapshot coordination |
 | Parquet | Optional flat scalar reader, projection, row-group pruning | Richer logical types, page/Bloom access, object stores, GeoParquet |
 | Native graph storage | Atomic RDF mutations, immutable snapshots, optional MVStore persistence and bounded RDFS inference; in-memory property graphs | Disk-based RDF indexes, durable property graphs, partitioning |
 | Scale | Local streaming execution, bounded compilation admission, and bounded metadata/execution state | Distributed exchanges, execution backpressure, spill, recovery |
@@ -360,7 +364,7 @@ Unsupported constructs fail explicitly. SPARQL and Cypher retain their own ident
 
 ## Verification
 
-The latest local verification passed **367 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
+The latest local verification passed **377 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
 
 - 28 W3C basic SPARQL cases.
 - Five selected openCypher M23 scenarios.

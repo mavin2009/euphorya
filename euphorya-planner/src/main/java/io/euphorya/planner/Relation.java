@@ -19,7 +19,11 @@ public record Relation(String id, Set<String> variables, List<AccessPath> paths)
             throw new IllegalArgumentException("Lookup keys name unknown variables");
     }
     public record AccessPath(String id, double rows, double cost, long rowBytes, Map<String, Double> distinct,
-                             Set<String> lookupKeys, double lookupCost, double lookupSetupCost) {
+                             Set<String> lookupKeys, double lookupCost, double lookupSetupCost, int batchSize, double batchLookupCost) {
+        public AccessPath(String id,double rows,double cost,long rowBytes,Map<String,Double> distinct,
+                          Set<String> lookupKeys,double lookupCost,double lookupSetupCost) {
+            this(id,rows,cost,rowBytes,distinct,lookupKeys,lookupCost,lookupSetupCost,1,lookupCost);
+        }
         public AccessPath(String id,double rows,double cost,long rowBytes,Map<String,Double> distinct,
                           Set<String> lookupKeys,double lookupCost) {
             this(id,rows,cost,rowBytes,distinct,lookupKeys,lookupCost,0);
@@ -30,6 +34,8 @@ public record Relation(String id, Set<String> variables, List<AccessPath> paths)
         public AccessPath {
             if (id == null || id.isBlank() || !Double.isFinite(rows) || !Double.isFinite(cost) || rows < 0 || cost < 0 || rowBytes <= 0)
                 throw new IllegalArgumentException("Invalid access-path estimates");
+            if (batchSize < 1 || batchSize > 64 || !Double.isFinite(batchLookupCost) || batchLookupCost < 0)
+                throw new IllegalArgumentException("Invalid batch lookup estimate");
             distinct = Map.copyOf(distinct);
             lookupKeys = Set.copyOf(lookupKeys);
             if (!Double.isFinite(lookupCost) || lookupCost < 0 || !Double.isFinite(lookupSetupCost) || lookupSetupCost < 0) throw new IllegalArgumentException("Invalid lookup cost");

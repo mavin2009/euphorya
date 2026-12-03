@@ -2,7 +2,11 @@ package io.euphorya.planner;
 
 /** Per-call search limits. Candidate budget bounds expensive DP; fallback is deterministic. */
 public record PlannerOptions(long memoryBytes, int maxDpRelations, long maxCandidates, boolean indexedJoins,
-                             boolean memoizedJoins, boolean distinctExistenceJoins, boolean projectionPushdown) {
+                             boolean memoizedJoins, boolean distinctExistenceJoins, boolean projectionPushdown, boolean batchedJoins) {
+    public PlannerOptions(long memoryBytes, int maxDpRelations, long maxCandidates, boolean indexedJoins,
+                          boolean memoizedJoins, boolean distinctExistenceJoins, boolean projectionPushdown) {
+        this(memoryBytes,maxDpRelations,maxCandidates,indexedJoins,memoizedJoins,distinctExistenceJoins,projectionPushdown,true);
+    }
     public PlannerOptions(long memoryBytes, int maxDpRelations, long maxCandidates, boolean indexedJoins,
                           boolean memoizedJoins, boolean distinctExistenceJoins) {
         this(memoryBytes, maxDpRelations, maxCandidates, indexedJoins, memoizedJoins, distinctExistenceJoins, true);

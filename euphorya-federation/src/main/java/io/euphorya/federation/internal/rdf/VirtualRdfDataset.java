@@ -96,6 +96,59 @@ public final class VirtualRdfDataset implements RdfDataset {
             public double lookupCost(String variable){return lookupCosts.getOrDefault(variable,ScanSource.super.lookupCost(variable));}
             public double lookupSetupCost(String variable){return setupCosts.getOrDefault(variable,0d);}
             public Statistics statistics(){return new Statistics(rows,ndv);}
+            public int maxBatchSize(){return nativeScan==null&&selected.size()==1
+                    ?selected.getFirst().table().batchAccess().maxRequestsPerRead():1;}
+            public double batchLookupCost(String variable){return maxBatchSize()>1
+                    ?3+maxBatchSize()*Math.max(0,lookupCost(variable)-3):lookupCost(variable);}
+            public CloseableIterator<ScanSource.ProbeRow> openBatch(List<Map<String,QueryValue>> probes,QueryBudget budget,QueryMetrics metrics) {
+                if(maxBatchSize()==1)return ScanSource.super.openBatch(probes,budget,metrics);
+                var request=new io.euphorya.source.support.ScanBatchRequest(probes,schema,budget,metrics);
+                try {
+                    var current=selected.getFirst();
+                    var pushed=new ArrayList<Map<String,GraphValue>>();var ordinals=new ArrayList<Integer>();
+                    for(int i=0;i<request.probes().size();i++) {
+                        var bound=request.probes().get(i);
+                        if(bound.values().stream().anyMatch(v->!(v instanceof Term)))throw new IllegalArgumentException("RDF bindings required");
+                        var equality=new HashMap<String,GraphValue>();
+                        if(!MappingValues.bind(current.mapping().subject(),value(pattern.subject(),bound),current.table().schema(),equality)
+                                ||!MappingValues.bind(current.property().object(),value(pattern.object(),bound),current.table().schema(),equality))continue;
+                        if(equality.isEmpty()) {
+                            request.close();return ScanSource.super.openBatch(probes,budget,metrics);
+                        }
+                        pushed.add(Map.copyOf(equality));ordinals.add(i);
+                    }
+                    var required=new HashSet<>(current.mapping().identityColumns());
+                    required.addAll(MappingValues.columns(current.mapping().subject()));required.addAll(MappingValues.columns(current.property().object()));
+                    return new SourceCursor<ScanSource.ProbeRow>(budget,metrics) {
+                        CloseableIterator<TableSource.ProbeRow> input;
+                        final Set<ScanSource.ProbeRow> seen=new HashSet<>();long bytes;
+                        protected ScanSource.ProbeRow fetch() {
+                            if(pushed.isEmpty())return null;
+                            if(input==null)input=current.table().scanBatch(required,pushed,budget,metrics);
+                            while(input.hasNext()) {
+                                budget.check();var candidate=input.next();
+                                if(candidate.requestIndex()>=ordinals.size())throw new IllegalStateException("Invalid table batch ordinal");
+                                int ordinal=ordinals.get(candidate.requestIndex());var values=candidate.values();
+                                MappingValues.keys(current.mapping().identityColumns(),values);
+                                Term subject=MappingValues.term(current.mapping().subject(),values),object=MappingValues.term(current.property().object(),values);
+                                if(subject==null||object==null)continue;
+                                var graph=current.mapping().graph() instanceof GraphScope.Named n?Optional.of(((Slot.Constant)n.name()).term()):Optional.<Term>empty();
+                                var row=match(pattern,new Quad(graph,subject,current.property().predicate(),object),request.probes().get(ordinal));
+                                if(row==null)continue;
+                                var result=new ScanSource.ProbeRow(ordinal,row);if(seen.contains(result))continue;
+                                long charge=64+io.euphorya.source.support.RowMemory.estimate(row);
+                                if(charge>budget.memoryBytes()-metrics.retainedBytes())throw new IllegalStateException("Virtual RDF batch dedup budget exceeded");
+                                metrics.retainedBytes(metrics.retainedBytes()+charge);bytes+=charge;seen.add(result);return result;
+                            }
+                            return null;
+                        }
+                        protected void release() {
+                            try {if(input!=null)input.close();}
+                            finally {input=null;seen.clear();pushed.clear();ordinals.clear();metrics.retainedBytes(metrics.retainedBytes()-bytes);bytes=0;request.close();}
+                        }
+                    };
+                } catch(RuntimeException|Error failure) {request.close();throw failure;}
+            }
             public CloseableIterator<QueryRow> open(Map<String,QueryValue> bindings,QueryBudget budget,QueryMetrics metrics) {
                 var bound=Map.copyOf(bindings);if(!schema.containsAll(bound.keySet())||bound.values().stream().anyMatch(v->!(v instanceof Term)))throw new IllegalArgumentException("RDF bindings required");
                 return new SourceCursor<QueryRow>(budget,metrics) {

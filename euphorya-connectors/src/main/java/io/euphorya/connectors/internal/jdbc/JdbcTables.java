@@ -25,7 +25,17 @@ public final class JdbcTables {
                         throw new SQLException("Serializable source isolation required");
                     String quote = connection.getMetaData().getIdentifierQuoteString().trim();
                     if (quote.isEmpty()) throw new SQLException("Quoted SQL identifiers required");
-                    return new JdbcSnapshot(connection, relation, schema, quote, options);
+                    var primary = new TreeMap<Integer,String>();
+                    try (var keys = connection.getMetaData().getPrimaryKeys(connection.getCatalog(), connection.getSchema(), relation)) {
+                        while (keys.next()) primary.put(keys.getInt("KEY_SEQ"), keys.getString("COLUMN_NAME"));
+                    } catch (SQLFeatureNotSupportedException unavailable) {
+                        // Optional optimizer evidence must not disable an otherwise usable reader.
+                        primary.clear();
+                    }
+                    // Only a complete single-column primary key proves a selective scalar lookup.
+                    Set<String> unique = primary.size() == 1 && schema.containsKey(primary.firstEntry().getValue())
+                            ? Set.of(primary.firstEntry().getValue()) : Set.of();
+                    return new JdbcSnapshot(connection, relation, schema, quote, options, unique);
                 } catch (SQLException | RuntimeException failure) {
                     if (connection != null) try { connection.close(); } catch (SQLException cleanup) { failure.addSuppressed(cleanup); }
                     throw new IllegalStateException("Cannot open JDBC source snapshot", failure);

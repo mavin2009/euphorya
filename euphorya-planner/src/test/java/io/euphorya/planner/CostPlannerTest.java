@@ -38,6 +38,17 @@ class CostPlannerTest {
                 new Relation.AccessPath("index", 10, 1, 8, Map.of())))), 1024);
         assertEquals("index", scan.path().id());
     }
+    @Test void batchChoiceRequiresCapabilityCostAndMemory() {
+        var l=new Relation.AccessPath("l",64,64,512,Map.of("x",64d));
+        var r=new Relation.AccessPath("r",10000,10000,512,Map.of("x",10000d),Set.of("x"),4,0,32,35);
+        var left=new PhysicalPlan.Scan(new Relation("l",Set.of("x"),List.of(l)),l);
+        var right=new PhysicalPlan.Scan(new Relation("r",Set.of("x"),List.of(r)),r);
+        var model=new JoinCostModel();
+        assertEquals(PhysicalPlan.Algorithm.BATCHED_INDEX_NESTED_LOOP,model.choose(left,right,PlannerOptions.defaults(8L<<20)).algorithm());
+        assertEquals(PhysicalPlan.Algorithm.INDEX_NESTED_LOOP,model.choose(left,right,new PlannerOptions(8L<<20,10,100000,true,true,true,true,false)).algorithm());
+        assertEquals(PhysicalPlan.Algorithm.INDEX_NESTED_LOOP,model.choose(left,right,PlannerOptions.defaults(1024)).algorithm());
+        assertThrows(IllegalArgumentException.class,()->new Relation.AccessPath("bad",1,1,64,Map.of(),Set.of(),1,0,65,1));
+    }
     private void collect(PhysicalPlan p, Set<String> seen) {
         switch (p) {
             case PhysicalPlan.Unit ignored -> { }

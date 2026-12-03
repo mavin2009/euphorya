@@ -22,6 +22,19 @@ public interface ScanSource {
     /** One-time relative work to construct a demanded source index; never performed during planning. */
     default double lookupSetupCost(String variable) { return 0; }
     Statistics statistics();
+    /** Maximum requests benefiting from one physical read; 1 means scalar execution. */
+    default int maxBatchSize() { return 1; }
+    /** Relative cost of one full-width batch, including all returned candidate rows. */
+    default double batchLookupCost(String variable) { return maxBatchSize() * lookupCost(variable); }
+    record ProbeRow(int requestIndex, QueryRow row) {
+        public ProbeRow { if (requestIndex < 0) throw new IllegalArgumentException("Negative request ordinal"); java.util.Objects.requireNonNull(row); }
+    }
+    /** Correlated, unordered result bags. Each probe has 1..64 bindings; at most 64 probes.
+     * Duplicates retain their original request ordinal. Close on early termination.
+     */
+    default CloseableIterator<ProbeRow> openBatch(java.util.List<Map<String,QueryValue>> probes, QueryBudget budget, QueryMetrics metrics) {
+        return io.euphorya.source.support.ScalarScanBatch.open(this, probes, budget, metrics);
+    }
     /** Bag-preserving output projection; all original matching constraints still apply.
      * Implementations may push this into their reader. The default only trims returned rows.
      * The resulting source accepts bindings only on its advertised output variables.

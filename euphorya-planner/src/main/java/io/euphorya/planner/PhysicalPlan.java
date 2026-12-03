@@ -57,7 +57,7 @@ public sealed interface PhysicalPlan {
             return Math.max(left.peakMemoryBytes(), left.rowBytes() + right.peakMemoryBytes());
         }
     }
-    enum Algorithm { HASH, SPILL_HASH, NESTED_LOOP, INDEX_NESTED_LOOP, MEMOIZED_INDEX_NESTED_LOOP, INDEX_SEMI_JOIN }
+    enum Algorithm { HASH, SPILL_HASH, NESTED_LOOP, INDEX_NESTED_LOOP, BATCHED_INDEX_NESTED_LOOP, MEMOIZED_INDEX_NESTED_LOOP, INDEX_SEMI_JOIN }
     enum BuildSide { LEFT, RIGHT, NONE }
     record Join(PhysicalPlan left, PhysicalPlan right, Algorithm algorithm,
                 double rows, double cost, Map<String, Double> distinct,

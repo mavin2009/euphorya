@@ -25,6 +25,20 @@ public final class ProjectedScanSource implements ScanSource {
     @Override public Statistics statistics() { return statistics; }
     @Override public double lookupSetupCost(String variable) { return input.lookupSetupCost(variable); }
     @Override public double lookupCost(String variable) { return input.lookupCost(variable); }
+    @Override public int maxBatchSize() { return input.maxBatchSize(); }
+    @Override public double batchLookupCost(String variable) { return input.batchLookupCost(variable); }
+    @Override public CloseableIterator<ProbeRow> openBatch(List<Map<String,QueryValue>> probes, QueryBudget budget, QueryMetrics metrics) {
+        for (var probe : probes) if (!variables.containsAll(probe.keySet())) throw new IllegalArgumentException("Binding outside projected schema");
+        var cursor = input.openBatch(probes,budget,metrics);
+        return new io.euphorya.source.support.SourceCursor<ProbeRow>(budget,metrics) {
+            protected ProbeRow fetch() {
+                if (!cursor.hasNext()) return null;
+                var result = cursor.next();var values = new HashMap<>(result.row().values());values.keySet().retainAll(variables);
+                return new ProbeRow(result.requestIndex(),new QueryRow(values));
+            }
+            protected void release() { cursor.close(); }
+        };
+    }
     @Override public CloseableIterator<QueryRow> open(Map<String,QueryValue> bindings, QueryBudget budget, QueryMetrics metrics) {
         budget.check();
         var fixed = Map.copyOf(bindings);

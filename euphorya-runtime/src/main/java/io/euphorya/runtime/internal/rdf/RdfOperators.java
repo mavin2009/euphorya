@@ -49,6 +49,7 @@ public final class RdfOperators implements QueryExecutor {
                 if (j.algorithm() == PhysicalPlan.Algorithm.HASH && (j.buildSide() == PhysicalPlan.BuildSide.NONE || shared(j).isEmpty()))
                     throw new IllegalArgumentException("Hash join requires keys and a build side");
                 if ((j.algorithm() == PhysicalPlan.Algorithm.INDEX_NESTED_LOOP
+                        || j.algorithm() == PhysicalPlan.Algorithm.BATCHED_INDEX_NESTED_LOOP
                         || j.algorithm() == PhysicalPlan.Algorithm.MEMOIZED_INDEX_NESTED_LOOP
                         || j.algorithm() == PhysicalPlan.Algorithm.INDEX_SEMI_JOIN)
                         && (!(j.right() instanceof PhysicalPlan.Scan) || shared(j).isEmpty()))
@@ -74,6 +75,9 @@ public final class RdfOperators implements QueryExecutor {
             },j.optional(),c.budget(),c.metrics(),c.memory());
             case PhysicalPlan.Join j -> switch (j.algorithm()) {
                 case HASH -> hash(j, c);
+                case BATCHED_INDEX_NESTED_LOOP -> new BatchedIndexJoin(operator(j.left(),c),
+                        sources.get(((PhysicalPlan.Scan)j.right()).relation().id()),
+                        ((PhysicalPlan.Scan)j.right()).path().batchSize(), shared(j),c.budget(),c.metrics(),c.memory());
                 case MEMOIZED_INDEX_NESTED_LOOP -> new MemoizedIndexJoin(operator(j.left(),c),
                         bound -> scan((PhysicalPlan.Scan)j.right(),bound,c), shared(j), c.budget(),c.metrics(),c.memory());
                 case NESTED_LOOP, INDEX_NESTED_LOOP, INDEX_SEMI_JOIN -> nested(j, c);

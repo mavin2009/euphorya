@@ -76,7 +76,7 @@ final class RdfRegionPlanner {
             paths.add(new Relation.AccessPath("posting-scan",stats.estimatedRows(),stats.estimatedRows()+1d,width,stats.distinct()));
             for (String variable : new TreeSet<>(source.lookupVariables()))
                 paths.add(new Relation.AccessPath("lookup:"+variable,stats.estimatedRows(),stats.estimatedRows()+2d,
-                        width,stats.distinct(),Set.of(variable),source.lookupCost(variable),source.lookupSetupCost(variable)));
+                        width,stats.distinct(),Set.of(variable),source.lookupCost(variable),source.lookupSetupCost(variable),source.maxBatchSize(),source.batchLookupCost(variable)));
             relations.add(new Relation(id,source.variables(),paths));
         }
         var result = new CostPlanner().optimize(relations,options); budget.check();
