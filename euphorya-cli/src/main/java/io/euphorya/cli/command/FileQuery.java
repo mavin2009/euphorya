@@ -8,11 +8,13 @@ import io.euphorya.source.*;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Map;
+import java.util.List;
 
 /** Query a discovered local file through automatic mappings and bounded source access. */
 public final class FileQuery {
     private FileQuery() {}
-    public static void run(String file, String language, String text) {
+    public static void run(String file, String language, String text) {run(file,language,text,List.of());}
+    public static void run(String file, String language, String text,List<String> keys) {
         String namespace = "urn:euphorya:lake:";
         var request = switch (language) {
             case "sparql" -> QueryRequest.sparql(text, namespace);
@@ -23,7 +25,7 @@ public final class FileQuery {
         var budget = new QueryBudget(64L << 20, 0, Instant.now().plusSeconds(60), () -> false);
         var discovered=TableFiles.discover(path,16L<<20,budget);var table=discovered.table();
         var spec = new SourceSpec("file", discovered.kind(), path.toUri(), Map.of());
-        var registration = AutoCatalog.builder(namespace, "default").add(spec, "rows", table).build();
+        var registration = AutoCatalog.builder(namespace, "default").add(spec, "rows", table, keys.isEmpty()?table.primaryKey():keys, table.foreignKeys()).build();
         try (var session = registration.open(budget)) {
             var engine = new EuphoryaEngine(session.rdf("default", null), session.graph("default"));
             System.err.println("source_schema="+table.schema()+" discovery_rows="+table.discoveryRows()+" discovery_bytes="+table.discoveryBytes());

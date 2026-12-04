@@ -12,6 +12,7 @@ public final class MappingValues {
     public static Set<String> columns(GraphMapping.TermMap term) {
         var result=new HashSet<String>();
         if(term instanceof GraphMapping.TermMap.KeyIri k)result.addAll(k.columns());
+        if(term instanceof GraphMapping.TermMap.IriColumn c)result.add(c.column());
         if(term instanceof GraphMapping.TermMap.LiteralColumn c)result.add(c.column());
         if(term instanceof GraphMapping.TermMap.IriTemplate t) {
             String remainder=PLACEHOLDER.matcher(t.template()).replaceAll("");
@@ -21,7 +22,7 @@ public final class MappingValues {
     }
     public static String text(GraphValue v) {return switch(v) {
         case GraphValue.Text t -> t.value(); case GraphValue.Integer i -> Long.toString(i.value());
-        case GraphValue.Floating f -> Double.toString(f.value());case GraphValue.Bool b -> Boolean.toString(b.value());
+        case GraphValue.Decimal d -> d.lexical();case GraphValue.Floating f -> Double.toString(f.value());case GraphValue.Bool b -> Boolean.toString(b.value());
         default -> throw new IllegalArgumentException("Non-scalar mapped value");
     };}
     public static Term term(GraphMapping.TermMap map,Map<String,GraphValue> row) {
@@ -31,6 +32,9 @@ public final class MappingValues {
                 yield missing?null:new Term.Iri(k.prefix()+local("row",keys(k.columns(),row)));
             }
             case GraphMapping.TermMap.Constant c -> c.value();
+            case GraphMapping.TermMap.IriColumn c -> {
+                var v=row.get(c.column());yield v==null||v==GraphValue.Null.INSTANCE?null:new Term.Iri(text(v));
+            }
             case GraphMapping.TermMap.LiteralColumn c -> {
                 var v=row.get(c.column());yield v==null||v==GraphValue.Null.INSTANCE?null:new Term.Literal(text(v),c.datatype(),c.language());
             }
@@ -47,7 +51,9 @@ public final class MappingValues {
         if(value==null)return true;
         if(map instanceof GraphMapping.TermMap.Constant c)return c.value().equals(value);
         var candidate=new HashMap<String,GraphValue>();
-        if(map instanceof GraphMapping.TermMap.LiteralColumn c) {
+        if(map instanceof GraphMapping.TermMap.IriColumn c){
+            if(!(value instanceof Term.Iri iri))return false;candidate.put(c.column(),new GraphValue.Text(iri.value()));
+        }else if(map instanceof GraphMapping.TermMap.LiteralColumn c) {
             if(!(value instanceof Term.Literal literal)||!literal.datatype().equals(c.datatype())||!literal.language().equals(c.language()))return false;
             try {candidate.put(c.column(),scalar(literal.lexical(),schema.get(c.column())));}
             catch(IllegalArgumentException ignored){return false;}
@@ -76,6 +82,7 @@ public final class MappingValues {
         return true;
     }
     public static Set<String> reversibleColumns(GraphMapping.TermMap map) {
+        if(map instanceof GraphMapping.TermMap.IriColumn c)return Set.of(c.column());
         if(map instanceof GraphMapping.TermMap.LiteralColumn c)return Set.of(c.column());
         if(map instanceof GraphMapping.TermMap.KeyIri k)return Set.copyOf(k.columns());
         if(map instanceof GraphMapping.TermMap.IriTemplate t) {
@@ -85,7 +92,7 @@ public final class MappingValues {
         return Set.of();
     }
     public static GraphValue scalar(String value,TableSource.Type type) {return switch(type) {
-        case TEXT -> new GraphValue.Text(value);case INTEGER -> new GraphValue.Integer(Long.parseLong(value));
+        case DECIMAL -> new GraphValue.Decimal(value);case TEXT -> new GraphValue.Text(value);case INTEGER -> new GraphValue.Integer(Long.parseLong(value));
         case FLOATING -> {double number=Double.parseDouble(value);if(!Double.isFinite(number))throw new IllegalArgumentException("Finite floating key required");yield new GraphValue.Floating(number);}case BOOLEAN -> {
             if(!value.equals("true")&&!value.equals("false"))throw new IllegalArgumentException("Boolean key required");yield new GraphValue.Bool(Boolean.parseBoolean(value));}
     };}
@@ -94,7 +101,7 @@ public final class MappingValues {
     }
     public static String local(String mapping,List<GraphValue> keys) {
         try {var bytes=new ByteArrayOutputStream();var out=new DataOutputStream(bytes);out.writeInt(keys.size());
-            for(var v:keys) {out.writeByte(v instanceof GraphValue.Text?0:v instanceof GraphValue.Integer?1:v instanceof GraphValue.Floating?2:3);
+            for(var v:keys) {out.writeByte(v instanceof GraphValue.Text?0:v instanceof GraphValue.Integer?1:v instanceof GraphValue.Floating?2:v instanceof GraphValue.Decimal?4:3);
                 byte[] data=text(v).getBytes(StandardCharsets.UTF_8);out.writeInt(data.length);out.write(data);}
             return Base64.getUrlEncoder().withoutPadding().encodeToString(mapping.getBytes(StandardCharsets.UTF_8))+"."+Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.toByteArray());
         }catch(IOException e){throw new UncheckedIOException(e);}

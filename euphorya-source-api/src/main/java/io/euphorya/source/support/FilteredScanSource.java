@@ -16,6 +16,7 @@ public final class FilteredScanSource implements ScanSource {
     }
     public Set<String> variables(){return input.variables();}
     public Set<String> lookupVariables(){return input.lookupVariables();}
+    public double scanCost(){return input.scanCost();}
     public double lookupCost(String variable){return input.lookupCost(variable);}
     public double lookupSetupCost(String variable){return input.lookupSetupCost(variable);}
     public int maxBatchSize(){return input.maxBatchSize();}

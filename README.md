@@ -147,8 +147,11 @@ server.max-request-bytes=1048576
 server.max-response-bytes=8388608
 server.max-concurrent-queries=16
 rya.displayqueryplan=false
-# Set source.file instead of store.path for external read-only access.
+# External read-only access; add enrichment-file to combine with a native reference store.
 source.file=
+source.enrichment-file=
+# Optional comma-separated identity columns, including composite keys.
+source.key-columns=
 source.namespace=urn:euphorya:lake:
 source.id=file
 source.relation=rows
@@ -159,7 +162,7 @@ Precedence is defaults, classpath `environment.properties`, deployment file, env
 
 The `server.*`, `query.*`, `source.*`, `store.*`, and `inference.*` settings are Euphorya controls; Rya's port was a servlet-container setting. The legacy `rya.displayqueryplan` key logs physical plans. Accumulo/MongoDB settings (`instance.*`, `mongo.*`, `sc.*`, `rya.tableprefix`, etc.) fail startup with a migration diagnostic rather than being ignored or assigned misleading meanings. Backend passwords are never echoed. Remove those settings and configure an Euphorya source or embed `RyaHttpServer` with a request-scoped `Sessions` factory.
 
-With no `source.file`, the CLI serves a mutable native RDF store: ephemeral by default, or durable through MVStore when `store.path` is set. Its versioned quad codec preserves scoped blank nodes, literal types/languages and empty named graphs. A write publishes an immutable state only after a successful storage commit; an uncertain commit outcome requires closing and reopening the store before further use. `store.writes-enabled=false` returns `403` for mutations. `source.file` and `store.path` are mutually exclusive. External sources remain read-only and reject native write, graph-store and inference operations with `501`; no implicit ingestion occurs. File discovery happens at startup; restart after changing a discovered file.
+With no `source.file`, the CLI serves a mutable native RDF store: ephemeral by default, or durable through MVStore when `store.path` is set. Its versioned quad codec preserves scoped blank nodes, literal types/languages and empty named graphs. A write publishes an immutable state only after a successful storage commit; an uncertain commit outcome requires closing and reopening the store before further use. `store.writes-enabled=false` returns `403` for mutations. Combining `source.file` with `store.path` requires `source.enrichment-file`, described below. Without enrichment, external-source sessions reject native write, graph-store and inference operations with `501`; no implicit ingestion occurs. With enrichment, these operations address only the native reference store. External files always remain read-only. File discovery happens at startup; restart after changing a discovered file.
 
 The initial native store hydrates all assertions in memory and rebuilds query indexes per snapshot. It is bounded to 100,000 quads by default (configurable up to 1,000,000) plus conservative working-memory estimates; this is a functional persistence foundation, not a disk-indexed or distributed graph database. Every request opens, uses and closes its source session on one worker thread. This preserves source ownership but does not share physical plan caches across requests. The server is HTTP-only with no authentication implementation and defaults to loopback.
 
@@ -196,11 +199,102 @@ try (var session = registration.open(budget)) {
 
 Imports come from `io.euphorya.algebra`, `io.euphorya.engine`, `io.euphorya.federation`, `io.euphorya.source`, and the JDK. Close query results before their session. CSV/JDBC sessions and execution cursors are thread confined.
 
-Automatic CSV discovery validates the complete file and preserves identifier columns such as `id` as text. Stable row identity is required: use the `id` convention, database primary-key metadata, or explicit identity columns. Discovery and index construction consume real work; counters report them separately from subsequent queries.
+Automatic CSV discovery validates the complete file and preserves identifier columns such as `id` as text. Mixed integer/base-ten fractional columns promote to `DECIMAL`, retaining their original lexical spelling and avoiding binary floating-point rounding. Oversized integers can also use decimal values. Leading-zero codes remain text. Null markers are ignored during inference; empty cells remain empty strings, so a column containing blanks remains text. JDBC `DECIMAL`/`NUMERIC` uses the same exact scalar type. Decimal lexical values are limited to 4,096 characters. SPARQL maps them to `xsd:decimal` for numeric comparisons and arithmetic; Cypher returns exact decimal values. This does not add SPARQL aggregates or Parquet decimal decoding. Stable row identity is required: use the `id` convention, database primary-key metadata, or explicit identity columns. Discovery and index construction consume real work; counters report them separately from subsequent queries.
 
 For SQL, use `new JdbcConnector().table(connectionFactory, relation)` to discover schema, primary keys, and foreign keys. Each opened table snapshot owns its source transaction and bounded prepared-statement pool. Database indexes remain under the database's control, and separate tables/sources do not share a global snapshot guarantee.
 
 Parquet support is optional. Add the `io.euphorya:euphorya-connectors-parquet` artifact alongside the engine and connectors to register its file provider. The default CLI excludes Parquet/Hadoop dependencies. The current reader supports a flat scalar profile with footer discovery, projection, and conservative row-group pruning.
+
+Files without an `id` column can declare row identity with `source.key-columns=document,revision` in server configuration, or a final `--key-columns=document,revision` argument to `query-file`. These are metadata overrides; no synthetic column or rewritten file is created. Column names must exist, be distinct, and name a stable non-null unique key (the declaration itself does not prove uniqueness). Omit the setting to use the source's existing key metadata. The override also works with reference enrichment. The embedded `AutoCatalog.Builder.add` overload accepts key columns directly.
+
+## Reference graph enrichment
+
+The federated RDF view unions native triples with virtual table triples. A union alone does not establish that a text value identifies a reference entity. **Virtual enrichment** adds that connection: a city-only source can expose its state from an imported reference graph, without adding columns to the file or maintaining a city-to-state dictionary.
+
+For a CSV whose only column is `city`, create `/data/enrichment.properties`:
+
+```properties
+profile=wikidata-us-cities
+column=city
+language=en
+```
+
+Set these server properties and start with `bash scripts/euphorya.sh serve --config /data/environment.properties`:
+
+```properties
+source.file=/data/cities.csv
+source.enrichment-file=/data/enrichment.properties
+store.path=/data/reference.mv
+```
+
+Import the reference RDF through `/web.rya/loadrdf`, or use an existing native store. The profile uses Wikidata's [direct RDF vocabulary](https://www.mediawiki.org/wiki/Wikibase/Indexing/RDF_Dump_Format): normalized labels/aliases in the configured language, city types through `P31`/`P279`, United States context through `P17`, and `P131` administrative relationships up to a U.S. state. City, county and state facts come entirely from the imported graph. Include the relevant class hierarchy and intermediate relationships; incomplete reference data can leave values unresolved. There are no runtime requests to Wikidata.
+
+```sparql
+PREFIX col: <urn:euphorya:lake:file/rows/column/>
+SELECT ?city ?state ?entity ?status WHERE {
+  ?row col:city ?city ; col:city_status ?status .
+  OPTIONAL { ?row col:state ?state }
+  OPTIONAL { ?row col:city_entity ?entity }
+}
+```
+
+The original city value stays intact. `city_entity` and `state_entity` are real RDF IRIs, so queries can follow further predicates on the imported entities. `city_status` distinguishes `MATCHED`, `AMBIGUOUS`, `UNMATCHED`, `MISSING_CONTEXT` and `NULL`. `state_status` also reports missing or ambiguous canonical labels (`UNLABELLED`/`AMBIGUOUS_LABEL`); a uniquely identified state keeps its entity IRI even without a usable label. An absolute IRI in the source is treated as an entity identifier and still checked against the profile's type/context rules. The properties adapter and Wikidata profile default to `text.match=folded`: Unicode NFKC normalization, surrounding-whitespace removal, then locale-independent upper/lower case normalization. Accents and punctuation remain significant. This is normalized whole-label equality, not fuzzy guessing. `text.match=exact` preserves exact-label behavior. Original values, RDF literal equality and entity IRI case remain unchanged. Multiple eligible entities remain ambiguous even if a query filters for one state; uniqueness is relative to the imported graph.
+
+For embedded CSV, JDBC or Parquet sources, wrap the discovered `TableSource` before registering it:
+
+```java
+var enriched = new EnrichedTable(table, reference,
+    EnrichmentPlan.wikidataUsCities("city", "en"));
+// Register enriched with AutoCatalog; reference is a pinned RdfDataset.
+// Pass the same reference to session.rdf("default", reference).
+```
+
+These classes live in `io.euphorya.federation.enrichment`. For indexed embedded lookup, wrap the pinned reference snapshot and its matching quads in `io.euphorya.text.lucene.LuceneRdfIndex`, then pass that wrapper as `reference`; close it after all source sessions/cursors. Generic `RdfDataset` implementations retain a cancellable scan fallback. The legacy explicit `EnrichmentPlan` constructor retains exact matching; its extended constructor accepts normalization and row context. Both graph views expose the virtual columns; the embedded Cypher API can run `MATCH (n:rows) RETURN n.city, n.state, n.city_status`. The HTTP API remains SPARQL. A one-column source without a primary key uses distinct non-null city values as node identity: duplicate identical rows collapse and null-only rows are omitted. Multi-column sources retain the usual primary-key requirement.
+
+Configure a semantic role once per source; individual names and relationships require no mappings. For other vocabularies, use `profile=custom` with `entity.type`, `projection.relation` and `projection.type` as absolute IRIs. Optional controls are `column`, `projection.column`, comma-separated `labels` (canonical first, aliases after), `language` (empty for plain strings), `type.predicate`, `subclass.predicate`, `reference.graph`, and the paired `constraint.predicate`/`constraint.iri`. `reference.graph` selects a named reference graph; omission selects the default graph. Both Java and properties configuration support up to 16 projections, 16 constant constraints and eight row-context fields. The singular settings remain compatible. Named lists use `projections=region,parent`, `constraints=country,active` and `contexts=region,registry`, with settings under `projection.<id>.`, `constraint.<id>.` and `context.<id>.`. `projections=` permits entity resolution without derived relationships. Unknown, conflicting and orphaned settings, duplicate declarations and output-column collisions fail startup.
+
+Row context disambiguates homonyms using data already present in the row, without a dictionary of city names. Add `context.column=region` to match the resolved state's labels/aliases against the source's `region` column. `context.projection=state` selects the configured target projection. For identifiers, `context.predicate` selects a reference predicate and `context.prefix` adds a vocabulary-specific prefix. Context columns resolve case-insensitively only when the source header is unambiguous; text, integer, decimal, floating and boolean scalar fields are accepted. Original field names remain unchanged. A context's `match=exact|folded|inherit` controls literal comparison independently of label matching; IRI identifiers always retain exact case. Explicit predicate checks compare scalar lexical values, not numeric ranges or approximate similarity.
+
+Missing or blank required context fails closed with `MISSING_CONTEXT`. `required=false` skips only missing evidence; present contradictions still reject the candidate. All present evidence must agree, and multiple surviving entities remain `AMBIGUOUS`. Cache keys distinguish every context value and missing value. For example, resolve organizations using a label and two independent identifiers, with no organization-name dictionary:
+
+```properties
+profile=custom
+column=organization_name
+entity.type=urn:ontology:Organization
+projections=
+contexts=registry,country
+context.registry.column=registry_id
+context.registry.projection=@self
+context.registry.predicate=urn:ontology:registrationCode
+context.registry.match=exact
+context.country.column=country_iri
+context.country.projection=@self
+context.country.predicate=urn:ontology:country
+```
+
+`@self` checks the candidate entity. A projection context instead names the configured output column (for example, `resolved_region`), which can differ from its declaration ID. Semantic roles and vocabularies remain explicit metadata; the resolver does not infer arbitrary ontology alignments.
+
+The index layers serve different jobs:
+
+| Data/access path | Current index mechanism |
+| --- | --- |
+| Imported reference labels and aliases | Lucene normalized whole-label postings |
+| CSV equality lookups | Bounded adaptive value-to-file-offset postings, scoped to a table session |
+| Parquet reads | Projection, row-group statistics pruning and supported predicate pushdown |
+| JDBC reads | SQL pushdown and the external database's indexes |
+| Ordered native storage | MVStore; optional RocksDB key/value adapter |
+
+RocksDB does **not** currently persist the lake indexes, and Lucene does **not** index every lake column. Native server persistence uses MVStore. Derived enrichment columns currently use residual filtering over source rows.
+
+The HTTP enrichment adapter builds a **Lucene disk index** for configured label predicates on first query access to a committed reference generation. Posting keys include graph, predicate, language and normalized text; candidates are rechecked after lookup. Readers are shared across requests, and active requests lease their old generation across writes. A new generation is published only after a complete build; retired indexes are removed when their last lease closes. This also reuses the native reference snapshot and its graph indexes between enrichment requests. Index construction is source-opening work, not hidden query planning work.
+
+The enrichment file accepts `text.ram-buffer-mib=2` (1–64 MiB) and `text.disk-bytes=268435456`. A conservative input-admission allowance and a completed-file size check enforce the disk limit; exceeding it rejects the build rather than publishing a partial index. The [Lucene RAM buffer](https://lucene.apache.org/core/10_3_2/core/org/apache/lucene/index/IndexWriterConfig.html#setRAMBufferSizeMB(double)) controls flushing, not total JVM memory. Index files are temporary, rebuilt after restart, and never contain source-table payloads. This is a whole-label/entity lookup index, not a general phrase, ranking or fuzzy-search query language.
+
+Resolution runs only when a query needs derived values, using the reference dataset's existing access paths. Original source indexes and projection remain available. Derived-column filters currently use exact residual checks over source rows, not a persisted state index. Each open enrichment snapshot has a bounded LRU result cache (`cache-bytes=1048576`, zero disables it, maximum 64 MiB). The cache stores compact resolutions, not source rows; it is separate from query scratch memory. Repeated resolutions within that session reuse it, while HTTP requests open fresh table/resolution sessions and share the reference postings. CSV adaptive indexes still belong to their table session. Verified source and reference identities participate in materialized-result validity; unverifiable references bypass resolution caching. New sessions see reference updates; existing sessions remain pinned to their reference snapshot.
+
+Traversal scratch shares the query memory budget, checks cancellation/deadlines and closes on early termination. `projection.depth` and `type.depth` default to 8 (maximum 32); `max-visited=4096` limits reference rows examined per resolution (maximum 65,536). Exhausting a limit fails the query instead of returning a partially checked match. Single-column identity deduplication is also query-budgeted. This feature does not change the native store's size limits or establish full-Wikidata-scale support.
+
+Tests cover both languages over CSV/JDBC/Parquet, ambiguity, cycles, named graphs, cache eviction, cancellation and materialized-result invalidation. A controlled graph with **10,023 triples** requires **26 reference-row reads** on the first lookup pass and **zero** on repetition, with **3,480 accounted cache bytes**; these are work-count checks, not latency measurements. The normalized/context fixture indexes **10,008 labels** into about **756 KB of disk files** and examines **11 posting candidates with zero reference-label scan rows**; repeated resolutions use the bounded cache. A separate HTTP test imports a [pinned Wikidata extract](euphorya-cli/src/test/resources/wikidata/provenance.json), resolves Chicago through Cook County to Illinois, updates the reference, and verifies persistence after restart without changing the CSV.
 
 ## Batched source lookups
 
@@ -244,6 +338,8 @@ flowchart TD
     Federation --> Sources
     App --> Readers[CSV / JDBC / optional Parquet]
     Readers --> Sources
+    App --> Text[Lucene normalized reference postings]
+    Text --> Sources
     Sources --> Algebra[Owned algebra and value model]
     Frontends --> Algebra
     Server --> RdfIO[Isolated RDF syntax adapter]
@@ -253,13 +349,13 @@ flowchart TD
     Storage[MVStore / optional RocksDB] --> KV
 ```
 
-Seven Maven layer aggregators organize twenty-two implementation and verification modules:
+Seven Maven layer aggregators organize twenty-three implementation and verification modules:
 
 | Layer | Modules | Responsibility |
 |---|---|---|
 | Foundation | `model`, `algebra` | Typed values, identity, logical plans, language contracts |
 | Storage | `storage-api`, `storage-mvstore`, `storage-rocksdb` | Ordered bytes, providers, transactions, cursor ownership |
-| Sources | `source-api`, `rdf-memory`, `rdf-store`, `graph-memory`, `federation` | Source/mutation contracts, native snapshots, RDF persistence, virtual graph mappings |
+| Sources | `source-api`, `rdf-memory`, `rdf-store`, `graph-memory`, `federation`, `text-lucene` | Source/mutation contracts, native snapshots, RDF persistence, virtual graph mappings |
 | Adapters | `connectors`, `connectors-parquet`, `rdf-io`, `sparql`, `cypher` | Source readers and isolated query/RDF syntax dependencies |
 | Query | `planner`, `runtime` | Physical planning, streaming operators, resource accounting |
 | Application | `engine`, `server`, `cli` | Composition, HTTP endpoints, preparation, bounded materialization, execution APIs |
@@ -363,7 +459,9 @@ ORDER BY DESC(?doubled) ?subject
 LIMIT 20
 ```
 
-The planner pushes safe conjuncts into fully bound scans before joining. `sameTerm(?variable, constant)` and IRI equality can become exact source bindings; numeric `=` retains value comparison so different lexical forms are not lost. Residuals preserve source lookup and batch capabilities. `PlannerOptions.predicatePushdown` disables this optimization for comparison. Fully bound subquery/VALUES/UNION regions use the same cost model for hash, scalar, memoized, and eligible batched index joins; nullable regions retain SPARQL compatibility semantics.
+Virtual RDF source estimates now account for bound constant keys, while a separate scan-cost estimate retains the actual work of an unindexed scan. Warm postings expose their selectivity to join planning; source projections and residual filters preserve these costs. In the 1,000-row contracts exercise, the warmed selective join examines **2 source rows**, down from **1,001**, with **1,810 accounted query bytes**, down from **1,184,608**. These are work and memory-accounting measurements, not total process memory or throughput claims.
+
+The planner pushes safe conjuncts into fully bound scans before joining. `sameTerm(?variable, constant)` and IRI equality can become exact source bindings; numeric `=` retains value comparison so different lexical forms are not lost. Residuals preserve source lookup and batch capabilities. `PlannerOptions.predicatePushdown` disables this optimization for comparison. Fully bound subquery/VALUES/UNION regions use the same cost model for hash, scalar, memoized, and eligible batched index joins; nullable regions retain SPARQL compatibility semantics. Adjacent BGP patterns around VALUES remain one join-search region, while VALUES retains duplicate and UNDEF compatibility semantics. Reordering does not cross OPTIONAL, FILTER, BIND or subquery scope boundaries. Large BGPs use deterministic connected-first fallback with up to four starting points, comparing complete plan costs so a cheap reference scan cannot always hide a better selective lake key. Additional starts are limited by the candidate allowance and region size; the required fallback still completes when DP exhausts its budget. Reported planning candidates count DP alternatives, not fallback cost evaluations. This remains bounded heuristic search, not a global optimality guarantee.
 
 Eligible `ORDER BY ... OFFSET ... LIMIT` plans retain at most `OFFSET + LIMIT` candidates in a heap, evaluate and decode sort expressions once per input row, and preserve all required comparisons before slicing. DISTINCT is a barrier to that bound. Sorting still reads its input; unbounded sorting consumes accounted memory and fails at the query budget because disk spill is not implemented. Cursors release retained state on exhaustion, early close, cancellation, and failures.
 
@@ -389,7 +487,7 @@ Unsupported constructs fail explicitly. SPARQL and Cypher retain their own ident
 
 ## Verification
 
-The latest local verification passed **490 Java tests and nine Python gate tests**, with no failures or skips. The gate records the tested source fingerprint. Selected compatibility coverage includes:
+The latest local verification passed **519 Java tests and nine Python gate tests**, with no failures or skips. The gate records the tested source fingerprint. Selected compatibility coverage includes:
 
 - 28 W3C basic SPARQL cases.
 - Five selected openCypher M23 scenarios.
@@ -409,9 +507,45 @@ bash scripts/verify-real-data.sh
 
 It builds the current CLI and starts separate JVM server processes against a pinned **471-event USGS catalog from January 1, 2024**. The original CSV and its source URL/SHA-256 are in [the fixture provenance](euphorya-cli/src/test/resources/usgs/provenance.json). Credit: U.S. Geological Survey; USGS-produced data are [public domain](https://www.usgs.gov/faqs/are-usgs-reportspublications-copyrighted). Tests use this frozen input offline, after Maven dependencies have been resolved.
 
-Python's CSV reader supplies independent expected result bags. Checks cover all 471 records, a 13-network join, filtered/ranked numeric and CSV queries, exact timestamps and decimal depths, 84 absent RDF optional values, JSON/XML responses, all five RDF format roundtrips, graph isolation, mutations/rollback, inference retraction, persistence across JVM restart, and direct CSV access through SPARQL HTTP and the Cypher CLI. RDF is rendered only as a test fixture with a small explicit test ontology; connector tests query the original CSV directly. CSV intentionally preserves empty cells as empty strings (`\N` is the null marker) and keeps mixed integer/decimal spellings as text; the test verifies those semantics separately from the explicitly typed RDF fixture.
+Python's CSV reader supplies independent expected result bags. Checks cover all 471 records, a 13-network join, filtered/ranked numeric and CSV queries, exact timestamps and decimal depths, 84 absent RDF optional values, JSON/XML responses, all five RDF format roundtrips, graph isolation, mutations/rollback, inference retraction, persistence across JVM restart, and direct CSV access through SPARQL HTTP and the Cypher CLI. RDF is rendered only as a test fixture with a small explicit test ontology; connector tests query the original CSV directly. CSV intentionally preserves empty cells as empty strings (`\N` is the null marker) and keeps mixed integer/decimal spellings as exact decimals; the test verifies those semantics separately from the explicitly typed RDF fixture.
 
 The suite writes its checks, dataset/source fingerprints and startup logs to `target/real-data/`. It is a correctness acceptance test, not a throughput or hyperscale benchmark. It does not add any push-triggered build.
+
+To exercise another local CSV without making it an application fixture, pass its identity and query columns explicitly:
+
+```bash
+bash scripts/exercise-csv.sh /path/to/contracts.csv \
+  --key-column contract_transaction_unique_key \
+  --group-column contract_award_unique_key \
+  --value-column recipient_name \
+  --filter-column recipient_state_code
+```
+
+The opt-in runner uses Python's CSV reader as an independent result-bag oracle, checks key uniqueness in that input, and executes all-column Cypher projection, SPARQL projections/filters/self-joins/ordering, cold and warm lookups, `LIMIT 0`, and HTTP access. Repeat `--key-column` for composite identity. Query counters, accounted memory and local elapsed times are written to `target/csv-exercise/report.json`; the original file remains external and its SHA-256 must be unchanged. The runner is under test sources, and these column names are command arguments, not runtime discovery rules. It builds the current CLI and runs JVMs with a 256 MiB heap cap; this does not measure total process memory or certify production throughput.
+
+Add `--numeric-column amount` to compare decimal filtering and arithmetic against Python Decimal. Optional `--enrichment-file /path/to/rules.properties --reference-rdf /path/to/reference.ttl --enrichment-column city` adds an HTTP enrichment diagnostic against an independent Turtle reference extract. Use `--enrichment-projection state --expected-state-column region --expect-matches N` to assert a known reference fixture's matching count and compare derived state labels against independent source values. It reports resolution statuses and verifies row preservation and absent links for unresolved values; it does not infer geographic completeness from a partial extract. Existing source columns must not collide with derived output names; set `projection.column` in the enrichment file when needed.
+
+For complex lake-to-knowledge-graph queries, the test-only federation runner additionally uses RDFLib 7 as an independent SPARQL oracle. After the CSV exercise has built the CLI and test classpath, run:
+
+```bash
+python3 scripts/exercise_federation.py /path/to/contracts.csv \
+  --workload euphorya-cli/src/test/resources/workloads/contracts-federation.json \
+  --reference-rdf euphorya-cli/src/test/resources/wikidata/chicago-reference.ttl \
+  --enrichment-file euphorya-cli/src/test/resources/workloads/contracts-enrichment.properties
+```
+
+The workload manifest supplies the source columns, independent reference-resolution query and query cases; dataset-specific names live only in test fixtures. The oracle constructs a test graph, while Euphorya queries the original CSV through its connector. Seven cases cover multi-hop relationships, alias fan-out, exact decimal expressions, OPTIONAL, UNION, VALUES/UNDEF and duplicate bags, MINUS, nested top-N, and source self-joins through entity IRIs. Separate JVMs compare baseline and optimized settings; each query repeats within its session. JSONL outputs include physical plans, DP candidate counts, fallback flags, counters, accounted scratch and local timings.
+
+On the external 1,000-row, 297-column contracts sample, all **28 executions** agree with the independent oracle. The pinned four-entity reference extract resolves two source rows; it is deliberately incomplete. Representative repeat-execution source reads:
+
+| Query | Baseline rows read | Optimized rows read | Result rows |
+| --- | ---: | ---: | ---: |
+| Selective source key → city → county → state, with alias fan-out | 5,002 | 6 | 10 |
+| Multi-hop decimal expression and OPTIONAL | 9,000 | 1,008 | 2 |
+| VALUES, multi-hop joins, MINUS and DISTINCT | 9,000 | 1,008 | 1 |
+| UNION of county/state relationships | 2,000 | 2,000 | 4 |
+
+`target/federation-exercise/report.json` records source/reference/workload fingerprints and assertions, including a selective-query read ceiling. These are correctness and source-work regressions, not throughput measurements; first access still pays discovery/index construction, and derived columns still lack persistent reverse indexes.
 
 This is partial compatibility evidence. Full standards conformance, independent certification, production latency distributions, and distributed-scale performance remain release goals. Run verification locally when needed with `bash scripts/verify-certification.sh`; no GitHub Actions workflow runs automatically.
 
@@ -421,4 +555,4 @@ Euphorya is an independent implementation. It contains no Apache Rya evaluator o
 
 The Cypher frontend uses the unmodified openCypher M23 grammar with pinned ANTLR generation. Its source attribution remains in the grammar, and its Apache 2.0 license and notice are retained with the adapter. Pinned W3C/openCypher test fixtures retain their upstream licenses. Original URLs, revisions, and file hashes are recorded in [fixture provenance](euphorya-conformance/src/test/resources/upstream/provenance.json).
 
-RDF4J supplies SPARQL parsing, Jena is a test-only reference evaluator, and RocksDB is an optional JNI dependency. Their runtime/library boundaries are checked automatically. See the retained [Apache 2.0 license text](third-party/Apache-2.0.txt) and bundled upstream license/notice files for third-party terms.
+RDF4J supplies SPARQL parsing, Lucene supplies normalized reference postings, Jena is a test-only reference evaluator, and RocksDB is an optional JNI dependency. Their runtime/library boundaries are checked automatically. See the retained [Apache 2.0 license text](third-party/Apache-2.0.txt) and bundled upstream license/notice files for third-party terms.

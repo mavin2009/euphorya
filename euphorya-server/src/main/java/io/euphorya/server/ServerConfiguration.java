@@ -10,7 +10,7 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
         String loadPath, int timeoutSeconds, long memoryBytes, int maxRequestBytes, int maxResponseBytes,
         int maxConcurrentQueries, boolean displayQueryPlan, String baseIri, String sourceFile,
         String sourceId, String sourceRelation, long discoveryBytes, String graphPath, String updatePath,
-        boolean writesEnabled, boolean inferenceEnabled, String storePath, int maxQuads, io.euphorya.source.InferenceProfile inferenceProfile) {
+        boolean writesEnabled, boolean inferenceEnabled, String storePath, int maxQuads, io.euphorya.source.InferenceProfile inferenceProfile, String enrichmentFile, List<String> sourceKeyColumns) {
     public ServerConfiguration(String host, int port, String contextPath, String queryPath, String formPath,
         String loadPath, int timeoutSeconds, long memoryBytes, int maxRequestBytes, int maxResponseBytes,
         int maxConcurrentQueries, boolean displayQueryPlan, String baseIri, String sourceFile,
@@ -18,11 +18,29 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
         boolean writesEnabled, boolean inferenceEnabled, String storePath, int maxQuads) {
         this(host, port, contextPath, queryPath, formPath, loadPath, timeoutSeconds, memoryBytes, maxRequestBytes, maxResponseBytes, maxConcurrentQueries, displayQueryPlan, baseIri, sourceFile, sourceId, sourceRelation, discoveryBytes, graphPath, updatePath, writesEnabled, inferenceEnabled, storePath, maxQuads, io.euphorya.source.InferenceProfile.RDFS);
     }
+    public ServerConfiguration(String host,int port,String contextPath,String queryPath,String formPath,
+        String loadPath,int timeoutSeconds,long memoryBytes,int maxRequestBytes,int maxResponseBytes,
+        int maxConcurrentQueries,boolean displayQueryPlan,String baseIri,String sourceFile,String sourceId,
+        String sourceRelation,long discoveryBytes,String graphPath,String updatePath,boolean writesEnabled,
+        boolean inferenceEnabled,String storePath,int maxQuads,io.euphorya.source.InferenceProfile inferenceProfile){
+        this(host,port,contextPath,queryPath,formPath,loadPath,timeoutSeconds,memoryBytes,maxRequestBytes,maxResponseBytes,
+                maxConcurrentQueries,displayQueryPlan,baseIri,sourceFile,sourceId,sourceRelation,discoveryBytes,graphPath,updatePath,
+                writesEnabled,inferenceEnabled,storePath,maxQuads,inferenceProfile,"");
+    }
+    public ServerConfiguration(String host,int port,String contextPath,String queryPath,String formPath,
+        String loadPath,int timeoutSeconds,long memoryBytes,int maxRequestBytes,int maxResponseBytes,
+        int maxConcurrentQueries,boolean displayQueryPlan,String baseIri,String sourceFile,String sourceId,
+        String sourceRelation,long discoveryBytes,String graphPath,String updatePath,boolean writesEnabled,
+        boolean inferenceEnabled,String storePath,int maxQuads,io.euphorya.source.InferenceProfile inferenceProfile,String enrichmentFile){
+        this(host,port,contextPath,queryPath,formPath,loadPath,timeoutSeconds,memoryBytes,maxRequestBytes,maxResponseBytes,
+                maxConcurrentQueries,displayQueryPlan,baseIri,sourceFile,sourceId,sourceRelation,discoveryBytes,graphPath,updatePath,
+                writesEnabled,inferenceEnabled,storePath,maxQuads,inferenceProfile,enrichmentFile,List.of());
+    }
     private static final Set<String> KEYS = Set.of("server.host", "server.port", "server.context-path",
             "server.query-path", "server.form-path", "server.load-path", "query.timeout-seconds", "query.memory-bytes",
             "server.max-request-bytes", "server.max-response-bytes", "server.max-concurrent-queries",
             "rya.displayqueryplan", "source.namespace", "source.file", "source.id", "source.relation", "source.discovery-bytes", "server.graph-path", "server.update-path", "store.writes-enabled",
-            "inference.enabled", "inference.profile", "store.path", "store.max-quads");
+            "inference.enabled", "inference.profile", "store.path", "store.max-quads", "source.enrichment-file", "source.key-columns");
     public ServerConfiguration {
         if (host == null || host.isBlank()) throw new IllegalArgumentException("server.host is required");
         range(port, 0, 65535, "server.port");
@@ -38,7 +56,14 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
         range(discoveryBytes, 1, 1L << 40, "source.discovery-bytes");
         if (!java.net.URI.create(baseIri).isAbsolute()) throw new IllegalArgumentException("source.namespace must be absolute");
         Objects.requireNonNull(inferenceProfile); Objects.requireNonNull(sourceFile); Objects.requireNonNull(storePath);
-        if (!sourceFile.isBlank() && !storePath.isBlank()) throw new IllegalArgumentException("source.file and store.path are mutually exclusive");
+        Objects.requireNonNull(enrichmentFile);
+        sourceKeyColumns=List.copyOf(sourceKeyColumns);
+        if(sourceKeyColumns.size()>64||sourceKeyColumns.stream().anyMatch(String::isBlank)
+                ||new HashSet<>(sourceKeyColumns).size()!=sourceKeyColumns.size())
+            throw new IllegalArgumentException("source.key-columns requires 1..64 distinct, nonempty column names");
+        if(!sourceKeyColumns.isEmpty()&&sourceFile.isBlank())throw new IllegalArgumentException("source.key-columns requires source.file");
+        if (!sourceFile.isBlank() && !storePath.isBlank() && enrichmentFile.isBlank()) throw new IllegalArgumentException("Combining source.file and store.path requires source.enrichment-file");
+        if(!enrichmentFile.isBlank()&&sourceFile.isBlank())throw new IllegalArgumentException("Enrichment requires source.file");
         range(maxQuads,1,1_000_000,"store.max-quads");
         if (sourceId == null || sourceId.isBlank() || sourceRelation == null || sourceRelation.isBlank())
             throw new IllegalArgumentException("Source id and relation are required");
@@ -80,7 +105,10 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
                 properties.getProperty("server.graph-path", "/statements"), properties.getProperty("server.update-path", "/update"),
                 flag(properties,"store.writes-enabled",true), flag(properties,"inference.enabled",true),
                 properties.getProperty("store.path",""), (int)number(properties,"store.max-quads",100_000),
-                io.euphorya.source.InferenceProfile.parse(properties.getProperty("inference.profile","rdfs")));
+                io.euphorya.source.InferenceProfile.parse(properties.getProperty("inference.profile","rdfs")),properties.getProperty("source.enrichment-file",""),parseKeyColumns(properties.getProperty("source.key-columns","")));
+    }
+    private static List<String> parseKeyColumns(String value) {
+        return value.isBlank()?List.of():Arrays.stream(value.split(",",-1)).map(String::trim).toList();
     }
     private static boolean flag(Properties p,String key,boolean fallback) {
         String value=p.getProperty(key,Boolean.toString(fallback));

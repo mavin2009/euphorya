@@ -23,6 +23,7 @@ public final class ProjectedScanSource implements ScanSource {
     @Override public Set<String> variables() { return variables; }
     @Override public Set<String> lookupVariables() { return lookupVariables; }
     @Override public Statistics statistics() { return statistics; }
+    @Override public double scanCost() {return input.scanCost();}
     @Override public double lookupSetupCost(String variable) { return input.lookupSetupCost(variable); }
     @Override public double lookupCost(String variable) { return input.lookupCost(variable); }
     @Override public int maxBatchSize() { return input.maxBatchSize(); }

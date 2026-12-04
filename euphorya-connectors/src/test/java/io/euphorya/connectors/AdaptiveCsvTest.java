@@ -26,8 +26,9 @@ class AdaptiveCsvTest {
         var table=new CsvConnector().automaticTable(file,1L<<20,budget());
         assertEquals(2,table.discoveryRows());
         assertEquals(TableSource.Type.INTEGER,table.schema().get("age"));assertEquals(TableSource.Type.BOOLEAN,table.schema().get("active"));
-        assertEquals(TableSource.Type.FLOATING,table.schema().get("score"));
-        for(String c:List.of("id","ref_id","code","huge","mixed","empty","missing"))assertEquals(TableSource.Type.TEXT,table.schema().get(c),c);
+        assertEquals(TableSource.Type.DECIMAL,table.schema().get("score"));
+        for(String c:List.of("huge","mixed"))assertEquals(TableSource.Type.DECIMAL,table.schema().get(c));
+        for(String c:List.of("id","ref_id","code","empty","missing"))assertEquals(TableSource.Type.TEXT,table.schema().get(c),c);
         try(var snapshot=table.open(budget())) {
             assertTrue(snapshot.indexedColumns().isEmpty());assertEquals(table.schema().keySet(),snapshot.lookupColumns());
             var rows=read(snapshot,Map.of(),new QueryMetrics());

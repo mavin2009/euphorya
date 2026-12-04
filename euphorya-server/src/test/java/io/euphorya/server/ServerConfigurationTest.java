@@ -17,6 +17,15 @@ class ServerConfigurationTest {
         assertEquals("/web.rya/queryrdf", config.queryEndpoint()); assertEquals("/web.rya/loadrdf", config.loadEndpoint());
         assertEquals("/web.rya/sparqlQuery.jsp", config.formEndpoint()); assertEquals(120, config.timeoutSeconds());
     }
+    @Test void explicitSourceKeysAreValidatedAndPreserveCompositeOrder() {
+        var p=new Properties();p.setProperty("source.file","input.csv");p.setProperty("source.key-columns","document, revision");
+        assertEquals(List.of("document","revision"),ServerConfiguration.from(p).sourceKeyColumns());
+        for(String value:List.of("document,document","document,",",revision")){
+            p.setProperty("source.key-columns",value);assertThrows(IllegalArgumentException.class,()->ServerConfiguration.from(p));
+        }
+        p.setProperty("source.key-columns","document");p.remove("source.file");
+        assertThrows(IllegalArgumentException.class,()->ServerConfiguration.from(p));
+    }
     @Test void propertySourcesHaveDeterministicPrecedence() throws Exception {
         Files.writeString(dir.resolve("environment.properties"), "server.port=8001\nserver.host=localhost\n");
         var explicit = dir.resolve("custom.properties"); Files.writeString(explicit, "server.port=8002\nserver.context-path=/graphs\nrya.displayqueryplan=true\n");

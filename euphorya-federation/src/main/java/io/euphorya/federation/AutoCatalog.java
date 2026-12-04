@@ -36,6 +36,8 @@ public final class AutoCatalog {
             if (relation == null || relation.isBlank()) throw new IllegalArgumentException("Relation required");
             if (keys.isEmpty() || new HashSet<>(keys).size() != keys.size() || !reader.schema().keySet().containsAll(keys))
                 throw new IllegalArgumentException("Stable identity required for " + relation + ": declare key columns when no primary key/id metadata exists");
+            if(!reader.schema().keySet().containsAll(reader.iriColumns())||reader.iriColumns().stream().anyMatch(c->reader.schema().get(c)!=TableSource.Type.TEXT))
+                throw new IllegalArgumentException("IRI columns must be declared text columns");
             var key = new FederatedSession.Table(source.id(), relation);
             if (entries.putIfAbsent(key, new Entry(source, relation, reader, List.copyOf(keys), List.copyOf(references))) != null)
                 throw new IllegalArgumentException("Duplicate table registration: " + key);
@@ -58,6 +60,7 @@ public final class AutoCatalog {
                 entry.reader().schema().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(column -> {
                     graphProperties.put(column.getKey(), column.getKey());
                     properties.add(new GraphMapping.Property(predicate(namespace, source.id(), entry.relation(), column.getKey()),
+                            entry.reader().iriColumns().contains(column.getKey())?new GraphMapping.TermMap.IriColumn(column.getKey()):
                             new GraphMapping.TermMap.LiteralColumn(column.getKey(), datatype(column.getValue()), Optional.empty())));
                 });
                 var referenceNames = new HashSet<String>();
@@ -99,7 +102,7 @@ public final class AutoCatalog {
     private static String component(String text) { return URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20").replace("*", "%2A").replace("%7E", "~"); }
     private static Term.Iri datatype(TableSource.Type type) {
         return new Term.Iri("http://www.w3.org/2001/XMLSchema#" + switch (type) {
-            case TEXT -> "string"; case INTEGER -> "long"; case FLOATING -> "double"; case BOOLEAN -> "boolean";
+            case DECIMAL -> "decimal";case TEXT -> "string"; case INTEGER -> "long"; case FLOATING -> "double"; case BOOLEAN -> "boolean";
         });
     }
 }

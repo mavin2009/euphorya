@@ -22,6 +22,8 @@ public interface ScanSource {
     /** One-time relative work to construct a demanded source index; never performed during planning. */
     default double lookupSetupCost(String variable) { return 0; }
     Statistics statistics();
+    /** Work for an unbound execution, distinct from the number of surviving rows. */
+    default double scanCost() { return statistics().estimatedRows()+1d; }
     /** Maximum requests benefiting from one physical read; 1 means scalar execution. */
     default int maxBatchSize() { return 1; }
     /** Relative cost of one full-width batch, including all returned candidate rows. */

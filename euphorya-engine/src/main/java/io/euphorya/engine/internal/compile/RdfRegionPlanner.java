@@ -38,6 +38,18 @@ final class RdfRegionPlanner {
     private PhysicalPlan region(LogicalPlan plan, Set<String> projected) {
         budget.check();
         if (isBgp(plan)) return bgp(plan,projected);
+        // VALUES at the front of a left-deep parser tree must not force every subsequent
+        // triple into a separate one-scan planning island. Inner joins remain associative;
+        // leave VALUES as compatibility-aware operators so UNDEF and duplicate bags survive.
+        if(plan instanceof LogicalPlan.Join && matchValuesIsland(plan)){
+            var matches=new ArrayList<LogicalPlan.Match>();collect(plan,matches);
+            var values=new ArrayList<LogicalPlan.Values>();collectValues(plan,values);
+            LogicalPlan patterns=new LogicalPlan.Unit();
+            for(var match:matches)patterns=new LogicalPlan.Join(patterns,match);
+            var result=bgp(patterns,null);
+            for(var value:values)result=innerJoin(result,new PhysicalPlan.Values(value.variables(),value.rows()));
+            reasons.add("BGP search preserved around VALUES");return result;
+        }
         return switch (plan) {
             case LogicalPlan.Order o -> new PhysicalPlan.Modify(region(o.input(),null),new io.euphorya.algebra.SolutionModifier.Order(o.keys(),Long.MAX_VALUE));
             case LogicalPlan.Project p -> new PhysicalPlan.Modify(region(p.input(),null),new io.euphorya.algebra.SolutionModifier.Project(p.variables()));
@@ -56,6 +68,16 @@ final class RdfRegionPlanner {
             case LogicalPlan.Join j -> innerJoin(region(j.left(),null),region(j.right(),null));
             default -> throw new UnsupportedOperationException("Unsupported RDF region: " + plan.getClass().getSimpleName());
         };
+    }
+    private static boolean matchValuesIsland(LogicalPlan plan){
+        return switch(plan){
+            case LogicalPlan.Match ignored -> true;case LogicalPlan.Unit ignored -> true;case LogicalPlan.Values ignored -> true;
+            case LogicalPlan.Join j -> matchValuesIsland(j.left())&&matchValuesIsland(j.right());default -> false;
+        };
+    }
+    private static void collectValues(LogicalPlan plan,List<LogicalPlan.Values> values){
+        if(plan instanceof LogicalPlan.Values v)values.add(v);
+        else if(plan instanceof LogicalPlan.Join j){collectValues(j.left(),values);collectValues(j.right(),values);}
     }
     private PhysicalPlan innerJoin(PhysicalPlan left,PhysicalPlan right){
         if(left.definitelyBoundVariables().equals(left.variables())&&right.definitelyBoundVariables().equals(right.variables())){
@@ -107,9 +129,9 @@ final class RdfRegionPlanner {
             String id = "pattern-" + sources.size(); sources.put(id,source);
             var stats = source.statistics(); long width = 128L + 192L * source.variables().size();
             var paths = new ArrayList<Relation.AccessPath>();
-            paths.add(new Relation.AccessPath("posting-scan",stats.estimatedRows(),stats.estimatedRows()+1d,width,stats.distinct()));
+            paths.add(new Relation.AccessPath("posting-scan",stats.estimatedRows(),source.scanCost(),width,stats.distinct()));
             for (String variable : new TreeSet<>(source.lookupVariables()))
-                paths.add(new Relation.AccessPath("lookup:"+variable,stats.estimatedRows(),stats.estimatedRows()+2d,
+                paths.add(new Relation.AccessPath("lookup:"+variable,stats.estimatedRows(),source.scanCost()+1d,
                         width,stats.distinct(),Set.of(variable),source.lookupCost(variable),source.lookupSetupCost(variable),source.maxBatchSize(),source.batchLookupCost(variable)));
             relations.add(new Relation(id,source.variables(),paths));
         }

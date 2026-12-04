@@ -37,7 +37,7 @@ public final class TableBatchRequest implements AutoCloseable {
                 if (!schema.contains(column)) throw new IllegalArgumentException("Unknown source column");
                 long valueBytes = switch (value) {
                     case GraphValue.Text text -> 48L + 2L * text.value().length();
-                    case GraphValue.Integer ignored -> 32L;
+                    case GraphValue.Decimal d -> 64L+2L*d.lexical().length();case GraphValue.Integer ignored -> 32L;
                     case GraphValue.Bool ignored -> 32L;
                     case GraphValue.Null ignored -> 16L;
                     case GraphValue.Floating number -> {

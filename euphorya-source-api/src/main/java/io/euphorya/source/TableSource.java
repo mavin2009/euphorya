@@ -4,8 +4,10 @@ import java.util.*;
 /** Read-only typed table factory. Opening pins one source-local view; no storage or ingest API. */
 public interface TableSource {
     enum Consistency { FILE_GENERATION_CHECKED, SOURCE_TRANSACTION }
-    enum Type { TEXT, INTEGER, FLOATING, BOOLEAN }
+    enum Type { TEXT, INTEGER, FLOATING, BOOLEAN, DECIMAL }
     Map<String,Type> schema();
+    /** Text columns whose values are absolute RDF entity IRIs, rather than string literals. */
+    default Set<String> iriColumns() { return Set.of(); }
     /** Discovery work is distinct from query scans and index construction. */
     default long discoveryRows() { return 0; }
     default long discoveryBytes() { return 0; }

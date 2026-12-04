@@ -74,7 +74,7 @@ public final class VirtualRdfDataset implements RdfDataset {
         var variables=new HashSet<String>();for(var slot:List.of(pattern.subject(),pattern.predicate(),pattern.object()))if(slot instanceof Slot.Variable v)variables.add(v.name());
         if(pattern.graph() instanceof GraphScope.Named n && n.name() instanceof Slot.Variable v)variables.add(v.name());
         var schema=Set.copyOf(variables);
-        long rows=Math.min(1_000_000_000L,selected.stream().mapToLong(b->b.table().estimatedRows()).sum()+(nativeScan==null?0:nativeScan.statistics().estimatedRows()));
+        long rows=Math.min(1_000_000_000L,selected.stream().mapToLong(b->estimatedRows(b,pattern)).sum()+(nativeScan==null?0:nativeScan.statistics().estimatedRows()));
         var ndv=new HashMap<String,Double>();schema.forEach(v->ndv.put(v,(double)rows));
         var indexed=new HashSet<String>();var lookupCosts=new HashMap<String,Double>();var setupCosts=new HashMap<String,Double>();
         for(var slot:List.of(pattern.subject(),pattern.object()))if(slot instanceof Slot.Variable v) {
@@ -96,6 +96,10 @@ public final class VirtualRdfDataset implements RdfDataset {
             public double lookupCost(String variable){return lookupCosts.getOrDefault(variable,ScanSource.super.lookupCost(variable));}
             public double lookupSetupCost(String variable){return setupCosts.getOrDefault(variable,0d);}
             public Statistics statistics(){return new Statistics(rows,ndv);}
+            public double scanCost(){return 1+selected.stream().mapToDouble(b->{
+                var bound=constantBindings(b,pattern);if(bound==null)return 0;
+                return bound.keySet().stream().filter(b.table().indexedColumns()::contains).mapToDouble(c->3+b.table().estimatedLookupRows(c)).min().orElse(b.table().estimatedRows());
+            }).sum()+(nativeScan==null?0:nativeScan.scanCost());}
             public int maxBatchSize(){return nativeScan==null&&selected.size()==1
                     ?selected.getFirst().table().batchAccess().maxRequestsPerRead():1;}
             public double batchLookupCost(String variable){return maxBatchSize()>1
@@ -187,6 +191,18 @@ public final class VirtualRdfDataset implements RdfDataset {
                 };
             }
         };
+    }
+    private static Map<String,GraphValue> constantBindings(Branch b,LogicalPlan.Match pattern){
+        var bound=new HashMap<String,GraphValue>();
+        if(!MappingValues.bind(b.mapping().subject(),value(pattern.subject(),Map.of()),b.table().schema(),bound)
+                ||!MappingValues.bind(b.property().object(),value(pattern.object(),Map.of()),b.table().schema(),bound))return null;
+        return bound;
+    }
+    private static long estimatedRows(Branch b,LogicalPlan.Match pattern){
+        var bound=constantBindings(b,pattern);if(bound==null)return 0;
+        double rows=b.table().estimatedRows();
+        for(String c:bound.keySet())if(b.table().lookupColumns().contains(c))rows=Math.min(rows,b.table().estimatedLookupRows(c));
+        return (long)Math.ceil(rows);
     }
     private static Set<String> indexedKeys(Branch branch,boolean subject) {
         var keys=new HashSet<>(MappingValues.reversibleColumns(subject?branch.mapping().subject():branch.property().object()));

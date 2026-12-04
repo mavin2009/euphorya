@@ -291,7 +291,7 @@
   ],
   "source_profiles": {
     "csv-adaptive-v1": {
-      "discovery": "full-column type validation; id/*_id preserved as text; bounded distinct hash samples",
+      "discovery": "full-column validation; lexical identifiers preserved; integer/decimal promotion with exact lexical decimal values; bounded distinct hash samples",
       "indexes": "snapshot-scoped equality postings; demand-built during complete scans; no payload copy",
       "limits": [
         "RFC4180 UTF-8 local files",
@@ -326,6 +326,30 @@
         "encrypted files",
         "object-store readers",
         "page/Bloom/positional index optimization"
+      ]
+    },
+    "reference-enrichment-v1": {
+      "resolution": "exact or NFKC/case-normalized language-qualified labels/aliases, case-sensitive entity IRIs, typed eligibility and up to eight independent required/optional scalar contexts, per-context exact/folded matching, direct candidate identifiers or derived targets",
+      "projection": "up to sixteen named, bounded cycle-safe reference projections to uniquely typed targets; entity-only resolution; virtual values and RDF entity IRIs in both language views",
+      "cache": "shared leased Lucene reference generations for HTTP; snapshot-local bounded resolution LRU including context; verified source/reference dependencies",
+      "limits": [
+        "explicit semantic role/profile; no fuzzy matching or automatic ontology alignment",
+        "uniqueness only within supplied reference graph; ambiguous entities remain unresolved",
+        "derived filters use exact residual scans; no persisted derived index",
+        "single-column value identity collapses duplicate rows and omits null identities",
+        "source sessions are thread-confined; Lucene readers are shared through leases",
+        "reference indexes rebuild completely on generation change and after restart",
+        "native reference store size limits apply; no full Wikidata scale claim"
+      ]
+    },
+    "lucene-reference-v1": {
+      "index": "Lucene 10.3.2 disk postings over selected label predicates with graph/language scope and normalized whole-value equality",
+      "limits": [
+        "2 MiB default writer flush target, not a total heap limit",
+        "256 MiB default conservative admission/disk limit",
+        "65536-character label/entity fields",
+        "immutable verified source generation; publish only complete indexes",
+        "temporary index lifecycle; no incremental ingestion or persistent index recovery yet"
       ]
     }
   }

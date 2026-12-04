@@ -10,6 +10,18 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ProductionCliTest {
     @TempDir Path directory;
+    @Test void fileQueriesAcceptExplicitKeysInBothLanguages() throws Exception {
+        var file=directory.resolve("events.csv");Files.writeString(file,"document,revision,value\nA,1,First\nA,2,Second\n");
+        for(String language:List.of("sparql","cypher")){
+            var query=language.equals("sparql")?"SELECT ?v WHERE {?r <urn:euphorya:lake:file/rows/column/value> ?v}":"MATCH (n:rows) RETURN n.value AS v";
+            var output=new java.io.ByteArrayOutputStream();var previous=System.out;
+            try{System.setOut(new java.io.PrintStream(output));Main.main(new String[]{"query-file",file.toString(),language,query,"--key-columns=document,revision"});}
+            finally{System.setOut(previous);}
+            assertTrue(output.toString().contains("First"));assertTrue(output.toString().contains("Second"));
+            for(String option:List.of("--key-columns=","--key-columns=document,document","--key-columns=missing","--unknown=document"))
+                assertThrows(IllegalArgumentException.class,()->Main.main(new String[]{"query-file",file.toString(),language,query,option}));
+        }
+    }
 
     @Test void syntheticCommandsAreNotProductionEntryPoints() {
         for(String command:List.of("lake-demo","explain-demo","benchmark-demo","benchmark-graph",

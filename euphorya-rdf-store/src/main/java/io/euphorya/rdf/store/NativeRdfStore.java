@@ -52,6 +52,8 @@ public final class NativeRdfStore implements RdfGraphStore {
         for(var graph:graphs)if(graph.isPresent())bytes+=4L*graph.get().value().length();
         if(bytes>budget.memoryBytes())throw new LimitExceeded("Native snapshot working-memory budget exceeded");
     }
+    /** Monotone committed generation; snapshots still pin their own immutable state. */
+    public long revision(){check();return state.revision;}
     @Override public Snapshot snapshot(boolean inference,QueryBudget budget) {
         check();var current=state; validate(current.quads,current.graphs,budget);
         var quads=!inference?current.quads:switch(inferenceProfile) {

@@ -21,7 +21,7 @@ public final class RowMemory {
     private static long graphBytes(GraphValue value,int depth) {
         if(depth>64)throw new IllegalStateException("Graph value nesting exceeds 64");
         return switch(value) {
-            case GraphValue.Text t -> 48L+2L*t.value().length();
+            case GraphValue.Decimal d -> 64L+2L*d.lexical().length();case GraphValue.Text t -> 48L+2L*t.value().length();
             case GraphValue.Node n -> 80L+2L*(n.id().graph().length()+n.id().local().length());
             case GraphValue.Relationship r -> 80L+2L*(r.id().graph().length()+r.id().local().length());
             case GraphValue.Sequence list -> {long bytes=64;for(var v:list.values())bytes=Math.addExact(bytes,graphBytes(v,depth+1));yield bytes;}

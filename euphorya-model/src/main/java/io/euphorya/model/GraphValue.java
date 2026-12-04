@@ -12,6 +12,16 @@ public sealed interface GraphValue extends QueryValue {
     enum Null implements GraphValue { INSTANCE }
     record Text(String value) implements GraphValue { public Text { Objects.requireNonNull(value); } }
     record Integer(long value) implements GraphValue {}
+    /** Exact base-ten scalar; lexical spelling is retained for RDF term identity and source round trips. */
+    record Decimal(String lexical) implements GraphValue {
+        public Decimal {
+            Objects.requireNonNull(lexical);
+            if(lexical.length()>4096||!lexical.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)"))
+                throw new IllegalArgumentException("Invalid or oversized decimal");
+            new java.math.BigDecimal(lexical);
+        }
+        public java.math.BigDecimal value(){return new java.math.BigDecimal(lexical);}
+    }
     record Floating(double value) implements GraphValue {}
     record Bool(boolean value) implements GraphValue {}
     record Sequence(List<GraphValue> values) implements GraphValue {

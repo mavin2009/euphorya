@@ -1,0 +1,28 @@
+{
+  "license": "CC0-1.0",
+  "retrieved_utc": "2026-12-04T18:53:49.163358+00:00",
+  "scope": "Selected English labels/aliases and best-rank entity-valued P31/P17/P131/P279 statements for four entities; deliberately not a complete Wikidata dump or class hierarchy. Offline test fixture only.",
+  "sources": [
+    {
+      "entity": "Q1297",
+      "revision": 2577655787,
+      "source": "https://www.wikidata.org/wiki/Special:EntityData/Q1297.json?revision=2577655787"
+    },
+    {
+      "entity": "Q108418",
+      "revision": 2570399870,
+      "source": "https://www.wikidata.org/wiki/Special:EntityData/Q108418.json?revision=2570399870"
+    },
+    {
+      "entity": "Q1204",
+      "revision": 2577168977,
+      "source": "https://www.wikidata.org/wiki/Special:EntityData/Q1204.json?revision=2577168977"
+    },
+    {
+      "entity": "Q1549591",
+      "revision": 2575357734,
+      "source": "https://www.wikidata.org/wiki/Special:EntityData/Q1549591.json?revision=2575357734"
+    }
+  ],
+  "sha256": "317b962b81b202840aafc50645ccbc54491d3a0c96d22a9abeb5c4622968566c"
+}

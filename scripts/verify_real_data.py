@@ -259,7 +259,7 @@ def verify_csv(command, work, rows):
         actual = values(result, 'id', 'place', 'mag', 'error')
         expected = [(r['id'],r['place'],r['mag'],r['magError']) for r in rows]
         same(actual,expected,'direct CSV HTTP query')
-        require(all(r['mag'].get('datatype', XSD+'string') == XSD+'string' for r in result), 'CSV lexical type preservation changed')
+        require(all(r['mag'].get('datatype', XSD+'string') == XSD+'decimal' for r in result), 'Mixed numeric CSV values must be exact decimals')
         require(sum(r['error']['value'] == '' for r in result) == 84, 'CSV empty cells were not preserved')
         passed('csv_http_exact_join_and_optional', rows=len(rows))
         ranked_text = ('SELECT ?id ?place WHERE {?e <'+prefix+'id> ?id . ?e <'+prefix+'place> ?place '

@@ -82,6 +82,19 @@ class CostPlannerTest {
         assertInstanceOf(PhysicalPlan.Join.class,join.right());
         assertFalse(result.usedFallback());
     }
+    @Test void fallbackTriesASelectiveLakeKeyInsteadOfCommittingToTheCheapestReferenceSeed() {
+        var reference=new Relation("reference",Set.of("city"),List.of(new Relation.AccessPath("scan",1,1,64,Map.of("city",1d))));
+        var key=new Relation("key",Set.of("row"),List.of(new Relation.AccessPath("seek",1,7,64,Map.of("row",1d))));
+        var lake=new Relation("lake",Set.of("row","city"),List.of(
+                new Relation.AccessPath("scan",1000,1000,64,Map.of("row",1000d,"city",10d)),
+                new Relation.AccessPath("seek",1000,1001,64,Map.of("row",1000d,"city",10d),Set.of("row"),1)));
+        var planner=new CostPlanner();var input=List.of(reference,key,lake);
+        var single=planner.optimize(input,new PlannerOptions(1L<<20,2,1,true));
+        var multi=planner.optimize(input,new PlannerOptions(1L<<20,2,100000,true));
+        assertTrue(multi.usedFallback());assertTrue(multi.plan().cost()<single.plan().cost()/10);
+        var seen=new HashSet<String>();collect(multi.plan(),seen);assertEquals(Set.of("reference","key","lake"),seen);
+        assertEquals(Explain.text(multi.plan()),Explain.text(planner.optimize(List.of(lake,key,reference),new PlannerOptions(1L<<20,2,100000,true)).plan()));
+    }
     @Test void candidateLimitFallsBackWithoutLosingRelations() {
         var result = new CostPlanner().optimize(List.of(relation("a",5,"x"),relation("b",10,"x"),relation("c",20,"y")),new PlannerOptions(1024,10,1,true));
         assertTrue(result.usedFallback()); assertEquals(1,result.candidates());

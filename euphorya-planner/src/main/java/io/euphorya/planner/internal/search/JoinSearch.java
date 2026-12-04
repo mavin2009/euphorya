@@ -4,7 +4,7 @@ import io.euphorya.planner.internal.cost.JoinEstimator;
 
 import java.util.*;
 
-/** Bounded bushy subset DP with a connected-first greedy fallback.
+/** Bounded bushy subset DP with a bounded multi-start, connected-first greedy fallback.
  * One winner per subset: interesting-order/property memoization remains future work.
  */
 public final class JoinSearch {
@@ -50,7 +50,22 @@ public final class JoinSearch {
     private PhysicalPlan greedy(List<Relation> relations, PlannerOptions options) {
         var remaining = new ArrayList<PhysicalPlan>(relations.stream().map(this::scan).toList());
         remaining.sort(Comparator.comparingDouble(PhysicalPlan::rows).thenComparingDouble(PhysicalPlan::cost));
-        PhysicalPlan result = remaining.removeFirst();
+        // A cheap reference scan can lead into an expensive unindexed lake edge, whereas a
+        // slightly costlier selective source key can unlock lookups for the whole region.
+        // Keep the original seed, then compare at most three alternatives. Extra exploration
+        // shares a conservative candidate allowance; large regions/tiny budgets use one seed.
+        long perSeed = Math.max(1L, (long)remaining.size() * (remaining.size()-1));
+        int starts = (int)Math.min(Math.min(4,remaining.size()),1+options.maxCandidates()/perSeed);
+        PhysicalPlan best = null;
+        for(int seed=0;seed<starts;seed++){
+            var candidate=greedyFrom(remaining,seed,options);
+            if(best==null||candidate.cost()<best.cost())best=candidate;
+        }
+        return best;
+    }
+    private PhysicalPlan greedyFrom(List<PhysicalPlan> scans,int seed,PlannerOptions options){
+        var remaining=new ArrayList<>(scans);
+        PhysicalPlan result = remaining.remove(seed);
         while (!remaining.isEmpty()) {
             PhysicalPlan current = result;
             boolean connected = remaining.stream().anyMatch(p -> !Collections.disjoint(current.variables(), p.variables()));

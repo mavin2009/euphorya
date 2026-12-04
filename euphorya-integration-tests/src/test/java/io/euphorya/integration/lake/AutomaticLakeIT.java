@@ -194,7 +194,7 @@ class AutomaticLakeIT {
                 assertTrue(optional.metrics().count(TABLE_SCANS)>0);
             }
             statement.execute("CREATE TABLE \"money\" (\"id\" BIGINT PRIMARY KEY, \"value\" DECIMAL(30,10))");
-            assertThrows(UnsupportedOperationException.class, () -> jdbc.table(connections, "money"));
+            assertEquals(TableSource.Type.DECIMAL,jdbc.table(connections,"money").schema().get("value"));
         }
     }
     @Test void cancellationAndMalformedIndexBuildsFailWithoutPublishedPartialIndex() throws Exception {

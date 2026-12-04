@@ -46,7 +46,9 @@ public final class Serve {
     }
     public static RyaHttpServer start(ServerConfiguration config) throws Exception {
         RyaHttpServer.Sessions factory;
-        if (config.sourceFile().isBlank()) {
+        if (!config.enrichmentFile().isBlank()) {
+            factory=EnrichedSessions.open(config);
+        } else if (config.sourceFile().isBlank()) {
             var startup = new QueryBudget(config.memoryBytes(),0,Instant.now().plusSeconds(config.timeoutSeconds()),()->false);
             var persistence = config.storePath().isBlank() ? null : new MvStoreProvider().open(StorageConfig.local(Path.of(config.storePath())));
             var store = new NativeRdfStore(persistence, config.maxQuads(), startup, config.inferenceProfile());
@@ -67,7 +69,7 @@ public final class Serve {
             var discovery = new QueryBudget(config.memoryBytes(), 0, Instant.now().plusSeconds(config.timeoutSeconds()), () -> false);
             var discovered = TableFiles.discover(path, config.discoveryBytes(), discovery);
             var registration = AutoCatalog.builder(config.baseIri(), "default")
-                    .add(new SourceSpec(config.sourceId(), discovered.kind(), path.toUri(), Map.of()), config.sourceRelation(), discovered.table()).build();
+                    .add(new SourceSpec(config.sourceId(), discovered.kind(), path.toUri(), Map.of()), config.sourceRelation(), discovered.table(), config.sourceKeyColumns().isEmpty()?discovered.table().primaryKey():config.sourceKeyColumns(), discovered.table().foreignKeys()).build();
             factory = budget -> {
                 var session = registration.open(budget);
                 try {

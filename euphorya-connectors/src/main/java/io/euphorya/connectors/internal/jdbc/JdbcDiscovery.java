@@ -53,6 +53,7 @@ public final class JdbcDiscovery {
         return switch (sqlType) {
             case Types.CHAR, Types.VARCHAR, Types.LONGVARCHAR, Types.NCHAR, Types.NVARCHAR, Types.LONGNVARCHAR -> TableSource.Type.TEXT;
             case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT -> TableSource.Type.INTEGER;
+            case Types.DECIMAL, Types.NUMERIC -> TableSource.Type.DECIMAL;
             case Types.REAL, Types.FLOAT, Types.DOUBLE -> TableSource.Type.FLOATING;
             case Types.BOOLEAN, Types.BIT -> TableSource.Type.BOOLEAN;
             default -> throw new UnsupportedOperationException("SQL type requires an explicit lossless mapping: " + sqlType);

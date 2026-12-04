@@ -10,14 +10,22 @@ public final class Main {
     public static void main(String[] args) throws Exception {
         if (args.length >= 1 && args[0].equals("serve")) {
             Serve.run(args);
-        } else if (args.length == 4 && (args[0].equals("query-csv") || args[0].equals("query-file"))) {
-            FileQuery.run(args[1], args[2], args[3]);
+        } else if ((args.length == 4 || args.length == 5) && (args[0].equals("query-csv") || args[0].equals("query-file"))) {
+            var keys=java.util.List.<String>of();
+            if(args.length==5){
+                if(!args[4].startsWith("--key-columns=")||args[4].substring(14).isBlank())
+                    throw new IllegalArgumentException("Expected --key-columns=column[,column...]");
+                keys=java.util.Arrays.stream(args[4].substring(14).split(",",-1)).map(String::trim).toList();
+                if(keys.size()>64||keys.stream().anyMatch(String::isBlank)||new java.util.HashSet<>(keys).size()!=keys.size())
+                    throw new IllegalArgumentException("Require 1..64 distinct, nonempty key columns");
+            }
+            FileQuery.run(args[1], args[2], args[3],keys);
         } else if (args.length == 2 && args[0].equals("parse")) {
             System.out.println(new EuphoryaEngine().parse(args[1], "urn:euphorya:base:"));
         } else if (args.length == 2 && args[0].equals("parse-cypher")) {
             System.out.println(new EuphoryaEngine().parse(QueryRequest.cypher(args[1], "default")));
         } else {
-            throw new IllegalArgumentException("Usage: serve [--config file] [--port=8080] [--file=data.csv] [--key=value] | query-file (or query-csv) <file> <sparql|cypher> '<query>' | parse 'SELECT ...' | parse-cypher 'MATCH ... RETURN ...'");
+            throw new IllegalArgumentException("Usage: serve [--config file] [--port=8080] [--file=data.csv] [--key=value] | query-file (or query-csv) <file> <sparql|cypher> '<query>' [--key-columns=column[,column...]] | parse 'SELECT ...' | parse-cypher 'MATCH ... RETURN ...'");
         }
     }
 }

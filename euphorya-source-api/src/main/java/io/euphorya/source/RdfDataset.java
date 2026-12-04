@@ -15,4 +15,6 @@ public interface RdfDataset {
      */
     default PlanningVersion planningVersion(java.util.List<LogicalPlan.Match> patterns) { return planningVersion(); }
     ScanSource source(LogicalPlan.Match pattern);
+    /** A distinct normalized text access path; a provider can expose postings and selectivity here. */
+    default ScanSource textSource(TextMatch match) {return match.fallback(this);}
 }

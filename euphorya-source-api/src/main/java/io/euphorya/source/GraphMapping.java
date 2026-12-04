@@ -18,6 +18,7 @@ public record GraphMapping(String id, String sourceId, String relation, GraphSco
         if (identityColumns.isEmpty()) throw new IllegalArgumentException("Declare row identity explicitly");
     }
     public sealed interface TermMap {
+        record IriColumn(String column) implements TermMap { public IriColumn { Objects.requireNonNull(column); } }
         /** Reversible typed key tuple; supports arbitrary column names and compound identities. */
         record KeyIri(String prefix, List<String> columns) implements TermMap {
             public KeyIri {

@@ -1,0 +1,51 @@
+@prefix wd: <http://www.wikidata.org/entity/> .
+@prefix wdt: <http://www.wikidata.org/prop/direct/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+wd:Q1297 rdfs:label "Chicago"@en .
+wd:Q1297 skos:altLabel "City of Chicago"@en .
+wd:Q1297 skos:altLabel "City of Broad Shoulders"@en .
+wd:Q1297 skos:altLabel "Chi-Town"@en .
+wd:Q1297 skos:altLabel "City by the Lake"@en .
+wd:Q1297 skos:altLabel "The Second City"@en .
+wd:Q1297 skos:altLabel "Chi-Raq"@en .
+wd:Q1297 skos:altLabel "Chicago, IL"@en .
+wd:Q1297 skos:altLabel "Chitown"@en .
+wd:Q1297 skos:altLabel "The Windy City"@en .
+wd:Q1297 skos:altLabel "The Queen of the West"@en .
+wd:Q1297 wdt:P31 wd:Q110071194 .
+wd:Q1297 wdt:P31 wd:Q208511 .
+wd:Q1297 wdt:P31 wd:Q1549591 .
+wd:Q1297 wdt:P17 wd:Q30 .
+wd:Q1297 wdt:P131 wd:Q108418 .
+
+wd:Q108418 rdfs:label "Cook County"@en .
+wd:Q108418 skos:altLabel "Cook County, Illinois"@en .
+wd:Q108418 skos:altLabel "Crook County"@en .
+wd:Q108418 skos:altLabel "Cook County, IL"@en .
+wd:Q108418 wdt:P31 wd:Q11812346 .
+wd:Q108418 wdt:P17 wd:Q30 .
+wd:Q108418 wdt:P131 wd:Q1204 .
+
+wd:Q1204 rdfs:label "Illinois"@en .
+wd:Q1204 skos:altLabel "US-IL"@en .
+wd:Q1204 skos:altLabel "Illinois, United States"@en .
+wd:Q1204 skos:altLabel "IL"@en .
+wd:Q1204 skos:altLabel "Lincoln State"@en .
+wd:Q1204 skos:altLabel "The Prairie State"@en .
+wd:Q1204 skos:altLabel "Ill."@en .
+wd:Q1204 skos:altLabel "Ills."@en .
+wd:Q1204 skos:altLabel "State of Illinois"@en .
+wd:Q1204 skos:altLabel "Prairie State"@en .
+wd:Q1204 skos:altLabel "Land of Lincoln"@en .
+wd:Q1204 skos:altLabel "The Land of Lincoln"@en .
+wd:Q1204 wdt:P31 wd:Q35657 .
+wd:Q1204 wdt:P17 wd:Q30 .
+wd:Q1204 wdt:P131 wd:Q30 .
+
+wd:Q1549591 rdfs:label "big city"@en .
+wd:Q1549591 skos:altLabel "city (100,000+)"@en .
+wd:Q1549591 wdt:P31 wd:Q98966309 .
+wd:Q1549591 wdt:P279 wd:Q515 .
+

@@ -15,7 +15,7 @@ final class JdbcValues {
     static Object parameter(GraphValue value) {
         return switch (value) {
             case GraphValue.Text t -> t.value();
-            case GraphValue.Integer i -> i.value();
+            case GraphValue.Decimal d -> d.value();case GraphValue.Integer i -> i.value();
             case GraphValue.Floating f -> f.value();
             case GraphValue.Bool b -> b.value();
             default -> throw new IllegalArgumentException("Scalar SQL binding required");

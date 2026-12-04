@@ -29,7 +29,7 @@ record CsvProfile(BasicFileAttributes generation, Map<String,TableSource.Type> s
                     if(text.equals("\\N"))continue;
                     var type=column.equalsIgnoreCase("id")||column.toLowerCase(Locale.ROOT).endsWith("_id")
                             ?TableSource.Type.TEXT:classify(text);
-                    types.merge(column,type,(a,b)->a==b?a:TableSource.Type.TEXT);
+                    types.merge(column,type,(a,b)->a==b?a:(a==TableSource.Type.INTEGER&&b==TableSource.Type.DECIMAL||b==TableSource.Type.INTEGER&&a==TableSource.Type.DECIMAL)?TableSource.Type.DECIMAL:TableSource.Type.TEXT);
                 }
             }
             CsvFiles.unchanged(file,pinned);budget.check();
@@ -42,6 +42,7 @@ record CsvProfile(BasicFileAttributes generation, Map<String,TableSource.Type> s
         if(text.equals("true")||text.equals("false"))return TableSource.Type.BOOLEAN;
         try { if(Long.toString(Long.parseLong(text)).equals(text))return TableSource.Type.INTEGER; }
         catch(NumberFormatException ignored) { }
+        if(text.length()<=4096&&text.matches("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?"))return TableSource.Type.DECIMAL;
         try {
             double number=Double.parseDouble(text);
             if(Double.isFinite(number)&&Double.toString(number).equals(text))return TableSource.Type.FLOATING;

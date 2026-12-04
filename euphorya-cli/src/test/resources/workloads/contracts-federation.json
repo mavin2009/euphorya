@@ -1,0 +1,60 @@
+{
+  "keys": [
+    "contract_transaction_unique_key"
+  ],
+  "source_columns": [
+    "contract_transaction_unique_key",
+    "recipient_name",
+    "federal_action_obligation",
+    "recipient_city_name",
+    "recipient_state_name"
+  ],
+  "roles": {
+    "label": "recipient_city_name",
+    "context": "recipient_state_name",
+    "projection": "reference_state"
+  },
+  "resolution_query": "PREFIX col: <urn:exercise:input/rows/column/>\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nSELECT ?label ?context ?entity ?projection ?projection_entity WHERE {\n?entity (rdfs:label|skos:altLabel) ?label ; wdt:P31/wdt:P279* wd:Q515 ; wdt:P17 wd:Q30 ; wdt:P131+ ?projection_entity .\n?projection_entity wdt:P31 wd:Q35657 ; rdfs:label ?projection ; (rdfs:label|skos:altLabel) ?context .\nFILTER(LANG(?label)=\"en\" && LANG(?context)=\"en\" && LANG(?projection)=\"en\") }",
+  "cases": [
+    {
+      "name": "selective_multihop_alias_fanout",
+      "query": "PREFIX col: <urn:exercise:input/rows/column/>\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nSELECT ?key ?vendor ?amount ?countyName ?stateName ?alias WHERE { ?r col:contract_transaction_unique_key {{selected_key}} . ?r col:contract_transaction_unique_key ?key ; col:recipient_name ?vendor ; col:federal_action_obligation ?amount ; col:recipient_city_name_entity ?city ; col:reference_state_entity ?state .\n?city wdt:P131 ?county ; wdt:P31 ?kind . ?kind wdt:P279 wd:Q515 .\n?county wdt:P131 ?state ; rdfs:label ?countyName .\n?state wdt:P31 wd:Q35657 ; rdfs:label ?stateName .\nFILTER(LANG(?countyName)=\"en\" && LANG(?stateName)=\"en\")\n OPTIONAL {?city skos:altLabel ?alias FILTER(LANG(?alias)=\"en\")} FILTER(?amount>0) } ORDER BY ?key ?alias",
+      "ordered": true,
+      "require_less_source_work": true,
+      "max_warm_source_rows": 10
+    },
+    {
+      "name": "decimal_bind_and_optional",
+      "query": "PREFIX col: <urn:exercise:input/rows/column/>\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nSELECT ?key ?half ?missing ?stateName WHERE {?r col:contract_transaction_unique_key ?key ; col:recipient_name ?vendor ; col:federal_action_obligation ?amount ; col:recipient_city_name_entity ?city ; col:reference_state_entity ?state .\n?city wdt:P131 ?county ; wdt:P31 ?kind . ?kind wdt:P279 wd:Q515 .\n?county wdt:P131 ?state ; rdfs:label ?countyName .\n?state wdt:P31 wd:Q35657 ; rdfs:label ?stateName .\nFILTER(LANG(?countyName)=\"en\" && LANG(?stateName)=\"en\")\n BIND(?amount / 2 AS ?half) FILTER(?half>1000) OPTIONAL {?city <urn:absent> ?missing} } ORDER BY ?key",
+      "ordered": true,
+      "numeric_outputs": [
+        "half"
+      ],
+      "require_less_source_work": true
+    },
+    {
+      "name": "union_relationships",
+      "query": "PREFIX col: <urn:exercise:input/rows/column/>\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nSELECT ?key ?place ?label WHERE { ?r col:contract_transaction_unique_key ?key ; col:recipient_city_name_entity ?city . { ?city wdt:P131 ?place } UNION { ?city wdt:P131 ?county . ?county wdt:P131 ?place } ?place rdfs:label ?label FILTER(LANG(?label)=\"en\") } ORDER BY ?key ?place",
+      "ordered": true
+    },
+    {
+      "name": "values_minus_distinct",
+      "query": "PREFIX col: <urn:exercise:input/rows/column/>\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nSELECT DISTINCT ?vendor ?stateName WHERE { VALUES ?state {wd:Q1204 wd:Q999999999} ?r col:contract_transaction_unique_key ?key ; col:recipient_name ?vendor ; col:federal_action_obligation ?amount ; col:recipient_city_name_entity ?city ; col:reference_state_entity ?state .\n?city wdt:P131 ?county ; wdt:P31 ?kind . ?kind wdt:P279 wd:Q515 .\n?county wdt:P131 ?state ; rdfs:label ?countyName .\n?state wdt:P31 wd:Q35657 ; rdfs:label ?stateName .\nFILTER(LANG(?countyName)=\"en\" && LANG(?stateName)=\"en\")\n MINUS {?city wdt:P17 wd:Q16} }",
+      "require_less_source_work": true
+    },
+    {
+      "name": "nested_top_amount",
+      "query": "PREFIX col: <urn:exercise:input/rows/column/>\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nSELECT ?key ?stateName WHERE { { SELECT ?r ?key WHERE { ?r col:contract_transaction_unique_key ?key ; col:federal_action_obligation ?amount ; col:recipient_city_name_entity ?city } ORDER BY DESC(?amount) LIMIT 1 } ?r col:reference_state_entity ?state . ?state rdfs:label ?stateName FILTER(LANG(?stateName)=\"en\") }"
+    },
+    {
+      "name": "source_self_join_via_entity",
+      "query": "PREFIX col: <urn:exercise:input/rows/column/>\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nSELECT ?leftKey ?rightKey ?stateName WHERE { ?left col:contract_transaction_unique_key ?leftKey ; col:recipient_city_name_entity ?city . ?right col:contract_transaction_unique_key ?rightKey ; col:recipient_city_name_entity ?city . ?city wdt:P131 ?county . ?county wdt:P131 ?state . ?state rdfs:label ?stateName FILTER(?leftKey!=?rightKey && LANG(?stateName)=\"en\") } ORDER BY ?leftKey ?rightKey",
+      "ordered": true
+    },
+    {
+      "name": "values_duplicates_and_undef",
+      "query": "PREFIX col: <urn:exercise:input/rows/column/>\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nSELECT ?key ?stateName WHERE { VALUES ?state {wd:Q1204 wd:Q1204 UNDEF} ?r col:contract_transaction_unique_key ?key ; col:recipient_name ?vendor ; col:federal_action_obligation ?amount ; col:recipient_city_name_entity ?city ; col:reference_state_entity ?state .\n?city wdt:P131 ?county ; wdt:P31 ?kind . ?kind wdt:P279 wd:Q515 .\n?county wdt:P131 ?state ; rdfs:label ?countyName .\n?state wdt:P31 wd:Q35657 ; rdfs:label ?stateName .\nFILTER(LANG(?countyName)=\"en\" && LANG(?stateName)=\"en\")\n MINUS {?city wdt:P17 wd:Q16} }",
+      "require_less_source_work": true
+    }
+  ]
+}
