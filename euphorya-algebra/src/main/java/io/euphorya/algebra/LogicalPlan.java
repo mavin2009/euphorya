@@ -19,6 +19,22 @@ public sealed interface LogicalPlan {
     record Match(GraphScope graph, Slot subject, Slot predicate, Slot object) implements LogicalPlan {
         public Match { Objects.requireNonNull(graph); Objects.requireNonNull(subject); Objects.requireNonNull(predicate); Objects.requireNonNull(object); }
     }
+    /** SPARQL bag union; each branch may bind a different set of variables. */
+    record Minus(LogicalPlan left,LogicalPlan right) implements LogicalPlan {
+        public Minus {Objects.requireNonNull(left);Objects.requireNonNull(right);}
+    }
+    record Union(LogicalPlan left,LogicalPlan right) implements LogicalPlan {
+        public Union {Objects.requireNonNull(left);Objects.requireNonNull(right);}
+    }
+    /** Inline solution mappings. Missing entries are UNDEF, not RDF null values. */
+    record Values(java.util.Set<String> variables,List<io.euphorya.model.QueryRow> rows) implements LogicalPlan {
+        public Values {
+            variables=java.util.Set.copyOf(variables);rows=List.copyOf(rows);
+            for(var row:rows)if(!variables.containsAll(row.values().keySet())
+                    ||row.values().values().stream().anyMatch(v->!(v instanceof io.euphorya.model.Term)))
+                throw new IllegalArgumentException("Invalid RDF VALUES row");
+        }
+    }
     record Join(LogicalPlan left, LogicalPlan right) implements LogicalPlan {
         public Join { Objects.requireNonNull(left); Objects.requireNonNull(right); }
     }

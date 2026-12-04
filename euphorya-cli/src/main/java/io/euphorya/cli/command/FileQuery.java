@@ -27,6 +27,9 @@ public final class FileQuery {
         try (var session = registration.open(budget)) {
             var engine = new EuphoryaEngine(session.rdf("default", null), session.graph("default"));
             System.err.println("source_schema="+table.schema()+" discovery_rows="+table.discoveryRows()+" discovery_bytes="+table.discoveryBytes());
+            if(language.equals("sparql")&&io.euphorya.sparql.SparqlFrontend.isAsk(text,namespace)) {
+                System.out.println(engine.ask(request,budget));return;
+            }
             try (var result = engine.query(request, budget)) {
                 result.forEachRemaining(System.out::println);
                 System.err.println("source_access="+session.access());

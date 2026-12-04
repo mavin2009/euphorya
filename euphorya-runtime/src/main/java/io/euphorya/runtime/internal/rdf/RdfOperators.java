@@ -29,6 +29,9 @@ public final class RdfOperators implements QueryExecutor {
     private void validate(PhysicalPlan plan) {
         switch (plan) {
             case PhysicalPlan.Unit ignored -> { }
+            case PhysicalPlan.Values ignored -> { }
+            case PhysicalPlan.Minus m -> {validate(m.left());validate(m.right());}
+            case PhysicalPlan.Union u -> {validate(u.left());validate(u.right());}
             case PhysicalPlan.Scan s -> {
                 var source = sources.get(s.relation().id());
                 if (source == null || !source.variables().equals(s.variables())) throw new IllegalArgumentException("Missing/incompatible scan source: " + s.relation().id());
@@ -64,6 +67,23 @@ public final class RdfOperators implements QueryExecutor {
                 private boolean emitted;
                 @Override protected QueryRow fetch() { if (emitted) return null; emitted = true; return new QueryRow(Map.of()); }
                 @Override protected void release() { }
+            };
+            case PhysicalPlan.Minus m -> new MinusCursor(()->operator(m.left(),c),()->operator(m.right(),c),c.budget(),c.metrics(),c.memory());
+            case PhysicalPlan.Values v -> new PullCursor(c.budget()){
+                private final Iterator<QueryRow> rows=v.bindings().iterator();
+                protected QueryRow fetch(){return rows.hasNext()?rows.next():null;}
+                protected void release(){}
+            };
+            case PhysicalPlan.Union u -> new PullCursor(c.budget()){
+                private CloseableIterator<QueryRow> input;private boolean right;
+                protected QueryRow fetch(){
+                    if(input==null)input=operator(u.left(),c);
+                    if(input.hasNext())return input.next();
+                    if(right)return null;
+                    input.close();input=null;right=true;input=operator(u.right(),c);
+                    return input.hasNext()?input.next():null;
+                }
+                protected void release(){if(input!=null)input.close();}
             };
             case PhysicalPlan.Scan s -> scan(s, Map.of(), c);
             case PhysicalPlan.CompatibilityJoin j -> new CompatibilityJoin(() -> operator(j.left(),c), row -> {

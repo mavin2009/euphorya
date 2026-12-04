@@ -267,4 +267,32 @@ class StreamingRdfExecutorTest {
             assertEquals(execution.metrics().count(CURSORS_OPENED),execution.metrics().count(CURSORS_CLOSED));
         }
     }
+
+    @Test void minusPreservesSurvivorBagsAndClosesAtLimits() {
+        var minus=new ExecutionPlan(QueryLanguage.SPARQL_11,"default",new PhysicalPlan.Minus(scan("l"),scan("r")));
+        for(long limit:List.of(0L,1L,10L)) {
+            try(var execution=executor().execute(minus,budget(1L<<20,new AtomicBoolean()),List.of(new ResultStage.Slice(0,limit)))) {
+                var rows=new ArrayList<QueryRow>();execution.forEachRemaining(rows::add);
+                assertEquals(limit==0?List.of():List.of(row("b")),rows);
+                assertEquals(0,execution.metrics().retainedBytes());
+                assertEquals(execution.metrics().count(CURSORS_OPENED),execution.metrics().count(CURSORS_CLOSED));
+                if(limit==0)assertEquals(0,execution.metrics().count(CURSORS_OPENED));
+            }
+        }
+    }
+    @Test void minusMemoryFailureAndCancellationReleaseBothInputs() {
+        var minus=new ExecutionPlan(QueryLanguage.SPARQL_11,"default",new PhysicalPlan.Minus(scan("l"),scan("r")));
+        try(var execution=executor().execute(minus,budget(1,new AtomicBoolean()))) {
+            assertThrows(IllegalStateException.class,execution::hasNext);
+            assertEquals(0,execution.metrics().retainedBytes());
+            assertEquals(execution.metrics().count(CURSORS_OPENED),execution.metrics().count(CURSORS_CLOSED));
+        }
+        var cancelled=new AtomicBoolean();
+        try(var execution=executor().execute(minus,budget(1L<<20,cancelled))) {
+            execution.next();cancelled.set(true);
+            assertThrows(IllegalStateException.class,execution::hasNext);
+            assertEquals(0,execution.metrics().retainedBytes());
+            assertEquals(execution.metrics().count(CURSORS_OPENED),execution.metrics().count(CURSORS_CLOSED));
+        }
+    }
 }

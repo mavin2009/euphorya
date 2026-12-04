@@ -23,6 +23,19 @@ public final class SparqlLowering {
                         ? new GraphScope.Default() : new GraphScope.Named(slot(pattern.getContextVar()));
                 yield new LogicalPlan.Match(graph, slot(pattern.getSubjectVar()), slot(pattern.getPredicateVar()), slot(pattern.getObjectVar()));
             }
+            case Difference minus -> new LogicalPlan.Minus(lower(minus.getLeftArg()),lower(minus.getRightArg()));
+            case Union union -> new LogicalPlan.Union(lower(union.getLeftArg()),lower(union.getRightArg()));
+            case BindingSetAssignment values -> {
+                var rows=new java.util.ArrayList<io.euphorya.model.QueryRow>();
+                for(var bindings:values.getBindingSets()){
+                    if(rows.size()>=4096)throw new IllegalArgumentException("VALUES exceeds 4096 rows");
+                    var row=new java.util.HashMap<String,io.euphorya.model.QueryValue>();
+                    for(var binding:bindings)row.put(binding.getName(),term(binding.getValue()));
+                    rows.add(new io.euphorya.model.QueryRow(row));
+                }
+                yield new LogicalPlan.Values(values.getBindingNames(),rows);
+            }
+            case EmptySet ignored -> new LogicalPlan.Values(java.util.Set.of(),java.util.List.of());
             case Join join -> new LogicalPlan.Join(lower(join.getLeftArg()), lower(join.getRightArg()));
             case LeftJoin join -> {
                 if (join.hasCondition()) throw unsupported("OPTIONAL condition");

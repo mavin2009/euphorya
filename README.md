@@ -19,7 +19,7 @@ The engine owns its algebra, cost-based planner, and execution runtime. Language
 - **Materialized query reuse:** complete SPARQL/Cypher result bags, lazy equality indexes, verified snapshot freshness, bounded build admission, and accounting that includes open leases.
 - **Controlled retention:** independent syntax and physical-plan caches with entry limits, estimated-byte limits, oversized-query bypass, and observable eviction counters.
 - **Storage choice:** a pure-Java MVStore default and an optional RocksDB JNI provider behind a shared ordered-key/value contract.
-- **Configurable HTTP access:** a `web.rya` profile on port 8080 with SELECT, atomic RDF loads/data updates, graph reads/replacement/deletion, and opt-in graph-local RDFS inference.
+- **Configurable HTTP access:** a `web.rya` profile on port 8080 with SELECT/ASK, atomic RDF loads/data updates, graph reads/replacement/deletion, and opt-in graph-local RDFS inference.
 - **Executable verification:** end-to-end source/lifecycle tests, pinned standards fixtures, independent Jena comparisons, and module-boundary checks.
 
 ## Build
@@ -78,14 +78,14 @@ The default context and query parameters follow Apache Rya's [web controller](ht
 | Default endpoint | Behavior |
 |---|---|
 | `GET /web.rya/sparqlQuery.jsp` | Query form, served directly without a JSP container |
-| `GET /web.rya/queryrdf?query=...` | Supported SPARQL SELECT queries; XML by default |
-| `POST /web.rya/queryrdf` | Form-encoded `query`, raw `application/sparql-query`, or `application/sparql-update`; SELECT or supported data updates |
+| `GET /web.rya/queryrdf?query=...` | Supported SPARQL SELECT and ASK queries; XML by default |
+| `POST /web.rya/queryrdf` | Form-encoded `query`, raw `application/sparql-query`, or `application/sparql-update`; SELECT, ASK or supported data updates |
 | `POST /web.rya/loadrdf` | Atomic RDF load; optional `format` and `graph` parameters |
 | `POST /web.rya/update` | Raw `application/sparql-update` or form-encoded `update` |
 | `GET/HEAD /web.rya/statements?default` | Read the default graph; use `?graph=IRI` for a named graph |
 | `POST/PUT/DELETE /web.rya/statements?graph=IRI` | Merge, replace, or delete a graph; `?default` also supported |
 
-`query.resultformat=json` selects SPARQL Results JSON; `xml` selects SPARQL Results XML. Accept negotiation also supports their standard media types. Duplicate parameters, unknown parameters and malformed queries are rejected. ASK/CONSTRUCT, authorization/visibility options, JSONP and `nullout` remain unsupported and return explicit errors. Cypher remains available through the CLI and Java APIs; these HTTP endpoints expose RDF/SPARQL.
+`query.resultformat=json` selects SPARQL Results JSON; `xml` selects SPARQL Results XML. Accept negotiation also supports their standard media types. Duplicate parameters, unknown parameters and malformed queries are rejected. CONSTRUCT/DESCRIBE, authorization/visibility options, JSONP and `nullout` remain unsupported and return explicit errors. Cypher remains available through the CLI and Java APIs; these HTTP endpoints expose RDF/SPARQL.
 
 ```bash
 curl --get http://127.0.0.1:8080/web.rya/queryrdf \
@@ -109,9 +109,20 @@ curl 'http://127.0.0.1:8080/web.rya/statements?graph=urn:people'
 
 Loads accept Turtle, TriG, N-Triples, N-Quads and RDF/XML. `format` overrides Content-Type; with neither, `/loadrdf` uses legacy RDF/XML. An explicit `graph` overrides document contexts; otherwise loads preserve them. Blank nodes have a fresh scope for each document. XML DTDs and external entities are disabled. Graph reads default to N-Triples and negotiate those same RDF formats via `Accept` or `format`. Graph names must be absolute IRIs. Empty named graphs remain addressable until deleted; the default graph always exists. The [Graph Store HTTP protocol](https://www.w3.org/TR/sparql11-http-rdf-update/) informs the graph methods: creation returns `201`, successful mutations `204`, and missing named graphs `404`. Automatic graph naming and conditional requests are not implemented.
 
-The supported [SPARQL Update](https://www.w3.org/TR/sparql11-update/) subset is **INSERT DATA and DELETE DATA**, including prefixes, named graphs and multiple operations in one atomic request. Parsing and validation finish before mutation. Unsupported operations such as DELETE WHERE, LOAD, CLEAR and DROP fail the whole request; GET updates return `405`. Use graph PUT/DELETE for replacement/removal. DELETE DATA rejects blank nodes. Duplicate asserted quads are stored once.
+The supported [SPARQL Update](https://www.w3.org/TR/sparql11-update/) subset is **INSERT DATA, DELETE DATA, CREATE, COPY, MOVE, ADD, CLEAR and DROP**, including prefixes, named graphs and multiple operations in one atomic request. Parsing and validation finish before mutation. Unsupported operations such as DELETE WHERE and LOAD fail the whole request; GET updates return `405`. Use graph PUT/DELETE for replacement/removal. DELETE DATA rejects blank nodes. Duplicate asserted quads are stored once.
 
-Set `query.infer=true` on SELECT or graph reads to request a **graph-local RDFS subset**: subclass/subproperty transitivity, inherited types/properties, domain typing and resource-object range typing. Rules follow [RDFS entailment](https://www.w3.org/TR/rdf11-mt/#rdfs-entailment), but axiomatic triples, datatype entailment and OWL reasoning are not implemented. Schema does not cross graph boundaries. Inference is recomputed over an immutable request snapshot, is bounded by query memory/deadline and `store.max-quads`, and never persists derived facts. Deleting assertions therefore retracts their consequences on subsequent reads. `inference.enabled=false` disables this mode.
+CLEAR retains named-graph metadata; DROP removes it. Both accept DEFAULT, GRAPH, NAMED and ALL targets and SILENT. The default graph always remains addressable.
+
+CREATE reports an existing graph as HTTP 409 unless SILENT is specified. COPY replaces the destination, ADD merges it, and MOVE removes the source after copying; the default graph always remains present. Missing source graphs fail with HTTP 404 unless SILENT is specified. Each update request is atomic, including mixed data/graph operations, and graph transfers preserve blank-node identity.
+
+Set `query.infer=true` on SELECT, ASK or graph reads to request a **graph-local RDFS subset**: subclass/subproperty transitivity, inherited types/properties, domain typing and resource-object range typing. Rules follow [RDFS entailment](https://www.w3.org/TR/rdf11-mt/#rdfs-entailment), but axiomatic triples and datatype entailment are not implemented in this profile. Schema does not cross graph boundaries. Inference is recomputed over an immutable request snapshot, is bounded by query memory/deadline and `store.max-quads`, and never persists derived facts. Deleting assertions therefore retracts their consequences on subsequent reads. `inference.enabled=false` disables this mode.
+
+Set `inference.profile=owl2-rl-core` to opt into the currently implemented **OWL 2 RL rule subset**. It adds resource-valued `owl:sameAs` replacement, equivalent classes/properties, inverse/symmetric/transitive properties, functional/inverse-functional properties, and selected contradiction checks (differentFrom, disjoint classes/properties, asymmetric/irreflexive properties and owl:Nothing). Contradictory inferred snapshots return HTTP 422; asserted reads remain available. Derived facts are recomputed and never persisted. Memory estimates conservatively include the rule working set; reasoning stops at memory, quad-count, cancellation or deadline limits.
+
+This is **not full OWL 2 RL**. Unsupported OWL predicates/class-expression types are rejected during inferred reads, including list-based axioms, restrictions, keys and imports. Datatype entailment, literal equality and axiomatic triples remain unimplemented. The unqualified `owl2-rl` profile name is rejected to avoid advertising conformance that has not been established. Rules are based on the [W3C OWL 2 RL/RDF specification](https://www.w3.org/TR/owl2-profiles/#Reasoning_in_OWL_2_RL_and_RDF_Graphs_using_Rules).
+
+ASK uses `engine.prepareAsk(request, budget)` / `engine.ask(request, budget)` and returns a boolean, stopping at the first solution and closing its cursors. HTTP serializes SPARQL Results JSON/XML booleans. SELECT/ASK patterns now support bag-preserving UNION, VALUES (including UNDEF), and MINUS; joins across partially bound branches use compatibility semantics. MINUS only removes compatible mappings whose bound domains intersect; its initial implementation streams a bounded nested anti-join. VALUES is limited to 4,096 rows per block and the existing query-text limit. ASK preparation uses compilation admission and source-version checks but is not yet retained in the SELECT prepared-plan cache.
+
 
 Create `environment.properties` locally (it is ignored by Git):
 
@@ -126,6 +137,7 @@ server.graph-path=/statements
 server.update-path=/update
 store.writes-enabled=true
 inference.enabled=true
+inference.profile=rdfs
 store.max-quads=100000
 # Empty means ephemeral memory; use a dedicated MVStore file for persistence.
 store.path=
@@ -339,19 +351,21 @@ These are per-engine compilation limits, not execution-concurrency or heap limit
 
 | Area | Current support | Remaining work |
 |---|---|---|
-| SPARQL | SELECT/BGP, condition-free OPTIONAL, projection, DISTINCT, slices; native HTTP INSERT/DELETE DATA | Full expressions, FILTER, paths, broader algebra and update operations |
+| SPARQL | SELECT/ASK, BGP, UNION, VALUES/UNDEF, MINUS, condition-free OPTIONAL, projection, DISTINCT, slices; native data and graph-transfer updates | Full expressions, FILTER, paths, broader algebra and update operations |
 | Cypher | Node scans and one fixed relationship, labels/directions, property projection, DISTINCT, slices | WHERE, multi-hop/variable-length traversal, broader clauses and writes |
 | CSV | Full-column type validation, direct reads, bounded adaptive/eager offset indexes | Persistent generation-safe auxiliary indexes and richer predicates |
 | JDBC | Metadata mapping, projected/equality reads, bounded correlated batches, statement reuse, cardinality feedback | Cypher join batching, broader driver qualification, shared snapshot coordination |
 | Parquet | Optional flat scalar reader, projection, row-group pruning | Richer logical types, page/Bloom access, object stores, GeoParquet |
-| Native graph storage | Atomic RDF mutations, immutable snapshots, optional MVStore persistence and bounded RDFS inference; in-memory property graphs | Disk-based RDF indexes, durable property graphs, partitioning |
+| Native graph storage | Atomic RDF mutations, immutable snapshots, optional MVStore persistence and bounded RDFS/OWL RL core inference; in-memory property graphs | Disk-based RDF indexes, durable property graphs, partitioning |
 | Scale | Local streaming execution, bounded compilation admission, and bounded metadata/execution state | Distributed exchanges, execution backpressure, spill, recovery |
+
+The remaining SPARQL completion work includes FILTER/BIND and expression error semantics; ORDER BY and aggregates/GROUP BY/HAVING; EXISTS/NOT EXISTS and subqueries; property paths; FROM/FROM NAMED and SERVICE; CONSTRUCT/DESCRIBE; DELETE/INSERT WHERE, DELETE WHERE and LOAD; and full protocol/service-description coverage. Full OWL 2 RL additionally requires the rule families listed above and a complete normative/differential test inventory. These are outstanding implementation tasks, not certified features.
 
 Unsupported constructs fail explicitly. SPARQL and Cypher retain their own identity, null, bag, and traversal rules throughout planning and execution.
 
 ## Verification
 
-The latest local verification passed **386 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
+The latest local verification passed **422 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
 
 - 28 W3C basic SPARQL cases.
 - Five selected openCypher M23 scenarios.

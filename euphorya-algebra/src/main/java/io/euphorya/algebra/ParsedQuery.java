@@ -19,6 +19,9 @@ public record ParsedQuery(QueryLanguage language, String graph, LogicalPlan plan
             case LogicalPlan.Join j -> { validate(j.left(), language); validate(j.right(), language); }
             case LogicalPlan.Distinct d -> validate(d.input(), language);
             case LogicalPlan.Slice s -> validate(s.input(), language);
+            case LogicalPlan.Minus m -> {require(language,QueryLanguage.SPARQL_11);validate(m.left(),language);validate(m.right(),language);}
+            case LogicalPlan.Union u -> {require(language,QueryLanguage.SPARQL_11);validate(u.left(),language);validate(u.right(),language);}
+            case LogicalPlan.Values ignored -> require(language,QueryLanguage.SPARQL_11);
             case LogicalPlan.Unit ignored -> { }
         }
     }

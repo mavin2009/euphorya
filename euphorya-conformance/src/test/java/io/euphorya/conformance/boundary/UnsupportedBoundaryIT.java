@@ -28,9 +28,7 @@ class UnsupportedBoundaryIT {
         var engine=new EuphoryaEngine(rdf,graph);var cases=new LinkedHashMap<String,QueryRequest>();
         cases.put("sparql-filter",QueryRequest.sparql("SELECT ?s WHERE {?s ?p ?o FILTER(?o = 1)}","urn:base:"));
         cases.put("sparql-optional-filter",QueryRequest.sparql("SELECT ?s WHERE {?s ?p ?o OPTIONAL {?s <urn:x> ?v FILTER(?v = 1)}}","urn:base:"));
-        cases.put("sparql-union",QueryRequest.sparql("SELECT ?s WHERE {{?s <urn:a> ?o} UNION {?s <urn:b> ?o}}","urn:base:"));
         cases.put("sparql-from",QueryRequest.sparql("SELECT ?s FROM <urn:graph> WHERE {?s ?p ?o}","urn:base:"));
-        cases.put("sparql-ask",QueryRequest.sparql("ASK {?s ?p ?o}","urn:base:"));
         cases.put("sparql-construct",QueryRequest.sparql("CONSTRUCT {?s ?p ?o} WHERE {?s ?p ?o}","urn:base:"));
         cases.put("sparql-aggregate",QueryRequest.sparql("SELECT (COUNT(*) AS ?count) WHERE {?s ?p ?o}","urn:base:"));
         cases.put("sparql-order",QueryRequest.sparql("SELECT ?s WHERE {?s ?p ?o} ORDER BY ?s","urn:base:"));

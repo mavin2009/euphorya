@@ -51,6 +51,9 @@ class CostPlannerTest {
     }
     private void collect(PhysicalPlan p, Set<String> seen) {
         switch (p) {
+            case PhysicalPlan.Minus ignored -> throw new AssertionError("Unexpected MINUS in BGP fixture");
+            case PhysicalPlan.Values ignored -> { }
+            case PhysicalPlan.Union ignored -> throw new AssertionError("Unexpected union in BGP fixture");
             case PhysicalPlan.Unit ignored -> { }
             case PhysicalPlan.Scan s -> assertTrue(seen.add(s.relation().id()));
             case PhysicalPlan.CompatibilityJoin j -> { collect(j.left(), seen); collect(j.right(), seen); }

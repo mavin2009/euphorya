@@ -72,7 +72,7 @@ public final class RyaHttpServer implements AutoCloseable {
                         + "<body><h1>SPARQL query</h1><form method=\"get\" action=\"" + config.queryEndpoint()
                         + "\"><textarea name=\"query\" rows=\"12\" cols=\"80\">SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 100</textarea>"
                         + "<select name=\"query.resultformat\"><option>xml</option><option>json</option></select><button>Run query</button></form>"
-                        + "<p>SELECT queries; native stores also support RDF loading, data updates and optional RDFS inference.</p></body></html>";
+                        + "<p>SELECT and ASK queries; native stores also support RDF loading, data updates and optional RDFS inference.</p></body></html>";
                 send(exchange, 200, "text/html", form.getBytes(StandardCharsets.UTF_8)); return;
             }
             if (path.equals(config.loadEndpoint())) {
@@ -107,13 +107,21 @@ public final class RyaHttpServer implements AutoCloseable {
             else throw new HttpFailure(406, "Use XML or JSON query results");
             byte[] body;
             try (var session = sessions.open(budget)) {
-                var prepared = session.engine(infer).prepare(QueryRequest.sparql(query, config.baseIri()), budget);
+                var engine=session.engine(infer);
+                if(io.euphorya.sparql.SparqlFrontend.isAsk(query,config.baseIri())) {
+                    body=SparqlResults.writeBoolean(engine.ask(QueryRequest.sparql(query,config.baseIri()),budget),
+                            budget,format.json(),config.maxResponseBytes());
+                } else {
+                var prepared = engine.prepare(QueryRequest.sparql(query, config.baseIri()), budget);
                 if (config.displayQueryPlan()) System.getLogger(RyaHttpServer.class.getName()).log(System.Logger.Level.INFO, Explain.text(prepared.plan().root()));
                 body = SparqlResults.write(prepared, budget, format.json(), config.maxResponseBytes());
+                }
             }
             budget.check();
             send(exchange, 200, format.media(), body);
         } catch (HttpFailure failure) { error(exchange, failure.status, failure.getMessage()); }
+        catch (RdfGraphStore.InconsistentOntology failure) { error(exchange, 422, "Ontology is inconsistent under the configured inference profile"); }
+        catch (RdfGraphStore.GraphAlreadyExists failure) { error(exchange, 409, "Graph already exists"); }
         catch (RdfGraphStore.MissingGraph failure) { error(exchange, 404, "Graph does not exist"); }
         catch (RdfGraphStore.LimitExceeded failure) { error(exchange, 507, "Native store exceeds configured resource limit"); }
         catch (RdfDocuments.LimitExceeded failure) { error(exchange, 507, "RDF operation exceeds configured resource limit"); }

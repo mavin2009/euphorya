@@ -112,6 +112,9 @@ public final class PlanMetadataWeight {
                 }
                 case PhysicalPlan plan -> {
                     switch (plan) {
+                        case PhysicalPlan.Minus m -> add(m.left(),m.right());
+                        case PhysicalPlan.Union u -> add(u.left(),u.right());
+                        case PhysicalPlan.Values v -> {add(v.variables());for(var row:v.bindings())add(row.values());}
                         case PhysicalPlan.Unit ignored -> { }
                         case PhysicalPlan.Scan scan -> add(scan.relation(), scan.path());
                         case PhysicalPlan.Join join -> add(join.left(), join.right(), join.distinct(), join.algorithm(), join.buildSide());
@@ -120,6 +123,9 @@ public final class PlanMetadataWeight {
                 }
                 case LogicalPlan plan -> {
                     switch (plan) {
+                        case LogicalPlan.Minus m -> add(m.left(),m.right());
+                        case LogicalPlan.Union u -> add(u.left(),u.right());
+                        case LogicalPlan.Values v -> {add(v.variables());for(var row:v.rows())add(row.values());}
                         case LogicalPlan.Unit ignored -> { }
                         case LogicalPlan.Match match -> add(match.graph(), match.subject(), match.predicate(), match.object());
                         case LogicalPlan.PropertyMatch match -> add(match.pattern());

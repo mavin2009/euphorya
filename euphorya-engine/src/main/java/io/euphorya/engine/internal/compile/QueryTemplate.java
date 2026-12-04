@@ -34,6 +34,9 @@ public record QueryTemplate(ParsedQuery parsed, List<LogicalPlan.Match> rdfPatte
                 var names = new java.util.HashSet<String>();p.pattern().nodes().forEach(n -> names.add(n.variable()));
                 p.pattern().relationships().forEach(r -> r.variable().ifPresent(names::add));yield java.util.Set.copyOf(names);
             }
+            case LogicalPlan.Minus m -> variables(m.left());
+            case LogicalPlan.Union u -> union(variables(u.left()),variables(u.right()));
+            case LogicalPlan.Values v -> v.variables();
             case LogicalPlan.Unit ignored -> java.util.Set.of();
         };
     }
@@ -59,6 +62,9 @@ public record QueryTemplate(ParsedQuery parsed, List<LogicalPlan.Match> rdfPatte
                 case LogicalPlan.GraphProject project -> pending.push(project.input());
                 case LogicalPlan.Distinct distinct -> pending.push(distinct.input());
                 case LogicalPlan.Slice slice -> pending.push(slice.input());
+                case LogicalPlan.Minus m -> {pending.push(m.right());pending.push(m.left());}
+                case LogicalPlan.Union u -> {pending.push(u.right());pending.push(u.left());}
+                case LogicalPlan.Values ignored -> { }
                 case LogicalPlan.Unit ignored -> { }
             }
         }

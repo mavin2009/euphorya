@@ -14,6 +14,13 @@ public sealed interface PhysicalPlan {
     default Set<String> definitelyBoundVariables() {
         return switch (this) {
             case Unit ignored -> Set.of();
+            case Minus m -> m.left().definitelyBoundVariables();
+            case Values v -> {
+                var bound=new HashSet<>(v.variables());for(var row:v.bindings())bound.retainAll(row.values().keySet());yield Set.copyOf(bound);
+            }
+            case Union u -> {
+                var bound=new HashSet<>(u.left().definitelyBoundVariables());bound.retainAll(u.right().definitelyBoundVariables());yield Set.copyOf(bound);
+            }
             case Scan s -> s.variables();
             case Join j -> j.variables(); // Fully bound BGP joins only; executor validates this invariant.
             case CompatibilityJoin j -> {
@@ -24,6 +31,31 @@ public sealed interface PhysicalPlan {
         };
     }
     default double peakMemoryBytes() { return 0; }
+    record Values(Set<String> variables,java.util.List<io.euphorya.model.QueryRow> bindings) implements PhysicalPlan {
+        public Values {var validated=new io.euphorya.algebra.LogicalPlan.Values(variables,bindings);variables=validated.variables();bindings=validated.rows();}
+        public double rows(){return bindings.size();}
+        public double cost(){return rows();}
+        public long rowBytes(){return 128L+192L*variables.size();}
+        public Map<String,Double> distinct(){return Map.of();}
+    }
+    record Minus(PhysicalPlan left,PhysicalPlan right) implements PhysicalPlan {
+        public Minus {java.util.Objects.requireNonNull(left);java.util.Objects.requireNonNull(right);}
+        public double rows(){return left.rows();}
+        public double cost(){return Math.min(1e100,left.cost()+left.rows()*right.cost());}
+        public long rowBytes(){return left.rowBytes();}
+        public Set<String> variables(){return left.variables();}
+        public Map<String,Double> distinct(){return left.distinct();}
+        public double peakMemoryBytes(){return left.peakMemoryBytes()+left.rowBytes()+right.peakMemoryBytes();}
+    }
+    record Union(PhysicalPlan left,PhysicalPlan right) implements PhysicalPlan {
+        public Union {java.util.Objects.requireNonNull(left);java.util.Objects.requireNonNull(right);}
+        public double rows(){return Math.min(1e100,left.rows()+right.rows());}
+        public double cost(){return Math.min(1e100,left.cost()+right.cost());}
+        public long rowBytes(){return Math.max(left.rowBytes(),right.rowBytes());}
+        public Set<String> variables(){var names=new HashSet<>(left.variables());names.addAll(right.variables());return Set.copyOf(names);}
+        public Map<String,Double> distinct(){return Map.of();}
+        public double peakMemoryBytes(){return Math.max(left.peakMemoryBytes(),right.peakMemoryBytes());}
+    }
     record Unit() implements PhysicalPlan {
         @Override public double rows() { return 1; }
         @Override public double cost() { return 0; }

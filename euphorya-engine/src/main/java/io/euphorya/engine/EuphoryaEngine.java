@@ -102,6 +102,20 @@ public final class EuphoryaEngine {
         });
         budget.check(); return result;
     }
+    /** ASK uses the same lowering, optimizer, source versions and bounded streaming runtime as SELECT. */
+    public PreparedAsk prepareAsk(QueryRequest request, QueryBudget budget) {
+        budget.check();
+        if(dataset==null)throw new UnsupportedOperationException("Attach an RDF dataset to execute ASK");
+        if(request.text().length()>65_536)throw new IllegalArgumentException("Query text exceeds 65536 characters");
+        try(var permit=admission.acquire(budget::check)) {
+            var syntax=QueryTemplate.of(new SparqlFrontend().parseAsk(request));
+            var version=dataset.planningVersion(syntax.rdfPatterns());
+            var compiled=new SelectCompiler().compile(syntax.parsed(),dataset,PlannerOptions.defaults(budget.memoryBytes()),budget);
+            budget.check();requireStablePlanningVersion(version,dataset.planningVersion(syntax.rdfPatterns()));
+            return new PreparedAsk(compiled);
+        }
+    }
+    public boolean ask(QueryRequest request,QueryBudget budget) { return prepareAsk(request,budget).execute(budget); }
     private QueryTemplate template(QueryRequest request, QueryBudget budget) {
         var result = templates.get(request, () -> {
             var parsed = QueryTemplate.of(parse(request));

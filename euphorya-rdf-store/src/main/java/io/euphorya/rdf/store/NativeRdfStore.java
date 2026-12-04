@@ -15,8 +15,13 @@ public final class NativeRdfStore implements RdfGraphStore {
     private volatile State state;
     private final KeyValueStore persistence;
     private final int maxQuads;
+    private final InferenceProfile inferenceProfile;
     private volatile boolean closed, failed;
     public NativeRdfStore(KeyValueStore persistence,int maxQuads,QueryBudget budget) {
+        this(persistence,maxQuads,budget,InferenceProfile.RDFS);
+    }
+    public NativeRdfStore(KeyValueStore persistence,int maxQuads,QueryBudget budget,InferenceProfile profile) {
+        this.inferenceProfile=Objects.requireNonNull(profile);
         if(maxQuads < 1) throw new IllegalArgumentException("Positive store limit required");
         this.persistence=persistence;this.maxQuads=maxQuads;
         try {
@@ -49,7 +54,10 @@ public final class NativeRdfStore implements RdfGraphStore {
     }
     @Override public Snapshot snapshot(boolean inference,QueryBudget budget) {
         check();var current=state; validate(current.quads,current.graphs,budget);
-        var quads=inference?RdfsClosure.compute(current.quads,maxQuads,budget):current.quads;
+        var quads=!inference?current.quads:switch(inferenceProfile) {
+            case RDFS -> RdfsClosure.compute(current.quads,maxQuads,budget);
+            case OWL2_RL_CORE -> OwlRlClosure.compute(current.quads,maxQuads,budget);
+        };
         var dataset=new MemoryRdfDataset("default",quads);budget.check();
         return new Snapshot(dataset,List.copyOf(quads),current.graphs,current.revision);
     }
@@ -62,6 +70,34 @@ public final class NativeRdfStore implements RdfGraphStore {
                 throw new UnsupportedOperationException("IRI graph names required");
             var target=change.graph().map(g->(Term)g);
             switch(change.kind()) {
+                case CLEAR_ALL -> quads.clear();
+                case DROP_ALL -> {quads.clear();graphs.clear();graphs.add(Optional.empty());}
+                case CLEAR_NAMED -> quads.removeIf(q->q.graph().isPresent());
+                case DROP_NAMED -> {quads.removeIf(q->q.graph().isPresent());graphs.removeIf(Optional::isPresent);}
+                case CLEAR_GRAPH -> {
+                    if(!graphs.contains(change.graph())){if(change.silent())continue;throw new MissingGraph();}
+                    quads.removeIf(q->q.graph().equals(target));
+                }
+                case CREATE_GRAPH -> {
+                    if(graphs.contains(change.graph())){if(!change.silent())throw new GraphAlreadyExists();}
+                    else graphs.add(change.graph());
+                }
+                case COPY_GRAPH, MOVE_GRAPH, ADD_GRAPH -> {
+                    if(change.sourceGraph().equals(change.graph()))continue;
+                    if(!graphs.contains(change.sourceGraph())) {
+                        if(change.silent())continue;
+                        throw new MissingGraph();
+                    }
+                    var source=change.sourceGraph().map(g->(Term)g);
+                    var copied=quads.stream().filter(q->q.graph().equals(source)).toList();
+                    if(change.kind()!=RdfChange.Kind.ADD_GRAPH)quads.removeIf(q->q.graph().equals(target));
+                    graphs.add(change.graph());
+                    for(var q:copied){budget.check();quads.add(new Quad(target,q.subject(),q.predicate(),q.object()));}
+                    if(change.kind()==RdfChange.Kind.MOVE_GRAPH){
+                        quads.removeIf(q->q.graph().equals(source));
+                        if(change.sourceGraph().isPresent())graphs.remove(change.sourceGraph());
+                    }
+                }
                 case ADD -> {quads.addAll(change.quads());for(var q:change.quads())graphs.add(q.graph().map(g->(Term.Iri)g));}
                 case REMOVE -> quads.removeAll(change.quads());
                 case MERGE_GRAPH, REPLACE_GRAPH -> {
@@ -69,7 +105,7 @@ public final class NativeRdfStore implements RdfGraphStore {
                     graphs.add(change.graph());for(var q:change.quads())quads.add(new Quad(target,q.subject(),q.predicate(),q.object()));
                 }
                 case DROP_GRAPH -> {
-                    if(!graphs.contains(change.graph()))throw new MissingGraph();
+                    if(!graphs.contains(change.graph())){if(change.silent())continue;throw new MissingGraph();}
                     quads.removeIf(q->q.graph().equals(target));if(change.graph().isPresent())graphs.remove(change.graph());
                 }
             }

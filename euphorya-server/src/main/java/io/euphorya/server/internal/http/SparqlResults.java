@@ -12,6 +12,14 @@ import java.util.*;
 public final class SparqlResults {
     private SparqlResults() {}
     public static final class LimitExceeded extends RuntimeException {}
+    public static byte[] writeBoolean(boolean value,QueryBudget budget,boolean json,int maxBytes) {
+        budget.check();
+        String text=json?"{\"head\":{},\"boolean\":"+value+"}"
+                :"<?xml version=\"1.0\" encoding=\"UTF-8\"?><sparql xmlns=\"http://www.w3.org/2005/sparql-results#\"><head/><boolean>"+value+"</boolean></sparql>";
+        byte[] bytes=text.getBytes(StandardCharsets.UTF_8);
+        if(bytes.length>maxBytes)throw new LimitExceeded();
+        return bytes;
+    }
     public static byte[] write(PreparedSelect plan, QueryBudget budget, boolean json, int maxBytes) throws IOException {
         var columns = plan.plan().root().variables().stream().sorted().toList();
         for (var stage : plan.stages()) if (stage instanceof ResultStage.Project p) columns = p.variables();

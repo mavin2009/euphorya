@@ -39,6 +39,9 @@ final class RdfRegionPlanner {
         budget.check();
         if (isBgp(plan)) return bgp(plan,projected);
         return switch (plan) {
+            case LogicalPlan.Minus m -> new PhysicalPlan.Minus(region(m.left(),null),region(m.right(),null));
+            case LogicalPlan.Union u -> new PhysicalPlan.Union(region(u.left(),null),region(u.right(),null));
+            case LogicalPlan.Values v -> new PhysicalPlan.Values(v.variables(),v.rows());
             case LogicalPlan.LeftJoin j -> join(region(j.left(),null),region(j.right(),null),true);
             case LogicalPlan.Join j -> join(region(j.left(),null),region(j.right(),null),false);
             default -> throw new UnsupportedOperationException("Unsupported RDF region: " + plan.getClass().getSimpleName());
@@ -100,6 +103,9 @@ final class RdfRegionPlanner {
             }
             case LogicalPlan.Join j -> { collect(j.left(),result); collect(j.right(),result); }
             case LogicalPlan.LeftJoin j -> { collect(j.left(),result); collect(j.right(),result); }
+            case LogicalPlan.Minus m -> {collect(m.left(),result);collect(m.right(),result);}
+            case LogicalPlan.Union u -> {collect(u.left(),result);collect(u.right(),result);}
+            case LogicalPlan.Values ignored -> { }
             case LogicalPlan.Unit ignored -> { }
             default -> throw new UnsupportedOperationException("Unsupported RDF region: "+plan.getClass().getSimpleName());
         }

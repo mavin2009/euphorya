@@ -49,7 +49,7 @@ public final class Serve {
         if (config.sourceFile().isBlank()) {
             var startup = new QueryBudget(config.memoryBytes(),0,Instant.now().plusSeconds(config.timeoutSeconds()),()->false);
             var persistence = config.storePath().isBlank() ? null : new MvStoreProvider().open(StorageConfig.local(Path.of(config.storePath())));
-            var store = new NativeRdfStore(persistence, config.maxQuads(), startup);
+            var store = new NativeRdfStore(persistence, config.maxQuads(), startup, config.inferenceProfile());
             factory = new RyaHttpServer.Sessions() {
                 public RyaHttpServer.Session open(QueryBudget budget) {
                     return new RyaHttpServer.Session() {

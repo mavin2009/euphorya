@@ -33,6 +33,96 @@ class NativeHttpTest {
         }
         public void close(){server.close();client.close();}
     }
+    @Test void askReturnsBooleanJsonAndXmlIncludingEmptyPatterns() throws Exception {
+        try(var f=new Fixture()){
+            for(String format:List.of("json","xml")){
+                var absent=f.get("/queryrdf?query="+encode("ASK {?s ?p ?o}")+"&query.resultformat="+format);
+                assertEquals(200,absent.statusCode());
+                assertTrue(absent.body().contains(format.equals("json")?"\"boolean\":false":"<boolean>false</boolean>"));
+                var unit=f.get("/queryrdf?query="+encode("ASK {}")+"&query.resultformat="+format);
+                assertEquals(200,unit.statusCode());
+                assertTrue(unit.body().contains(format.equals("json")?"\"boolean\":true":"<boolean>true</boolean>"));
+            }
+        }
+    }
+    @Test void owlCoreInferenceRetractsAndReportsInconsistency() throws Exception {
+        try(var f=new Fixture("inference.profile","owl2-rl-core")){
+            String prefix="PREFIX owl:<http://www.w3.org/2002/07/owl#> ";
+            String schema="<urn:p> a owl:SymmetricProperty . <urn:a> <urn:p> <urn:b> .";
+            assertEquals(204,f.request("POST","/update","application/sparql-update",prefix+"INSERT DATA {"+schema+"}").statusCode());
+            String ask="/queryrdf?query="+encode("ASK {<urn:b> <urn:p> <urn:a>}")+"&query.resultformat=json&query.infer=";
+            assertTrue(f.get(ask+"true").body().contains("\"boolean\":true"));
+            assertTrue(f.get(ask+"false").body().contains("\"boolean\":false"));
+            assertEquals(204,f.request("POST","/update","application/sparql-update",prefix+"DELETE DATA {<urn:p> a owl:SymmetricProperty}").statusCode());
+            assertTrue(f.get(ask+"true").body().contains("\"boolean\":false"));
+            assertEquals(204,f.request("POST","/update","application/sparql-update",prefix+"INSERT DATA {<urn:a> owl:sameAs <urn:b>; owl:differentFrom <urn:b>}").statusCode());
+            assertEquals(422,f.get(ask+"true").statusCode());
+            assertEquals(200,f.get(ask+"false").statusCode());
+        }
+    }
+    @Test void graphTransfersCreateCopyAddAndMoveWithoutChangingBlankNodeIdentity() throws Exception {
+        try(var f=new Fixture()){
+            assertEquals(204,f.request("POST","/update","application/sparql-update",
+                    "CREATE GRAPH <urn:g>; INSERT DATA {GRAPH <urn:g> {_:x <urn:p> <urn:o>}}; COPY GRAPH <urn:g> TO DEFAULT; ADD DEFAULT TO GRAPH <urn:copy>; MOVE GRAPH <urn:copy> TO GRAPH <urn:moved>").statusCode());
+            assertEquals(404,f.get("/statements?graph=urn:copy").statusCode());
+            assertEquals(200,f.get("/statements?graph=urn:moved").statusCode());
+            var response=f.get("/queryrdf?query="+encode("ASK {?s <urn:p> <urn:o> GRAPH <urn:moved> {?s <urn:p> <urn:o>}}")+"&query.resultformat=json");
+            assertEquals(200,response.statusCode());assertTrue(response.body().contains("\"boolean\":true"));
+            assertEquals(409,f.request("POST","/update","application/sparql-update","CREATE GRAPH <urn:g>").statusCode());
+            assertEquals(204,f.request("POST","/update","application/sparql-update","CREATE SILENT GRAPH <urn:g>; COPY SILENT GRAPH <urn:missing> TO DEFAULT").statusCode());
+            assertEquals(204,f.request("POST","/update","application/sparql-update","COPY DEFAULT TO DEFAULT; MOVE GRAPH <urn:g> TO GRAPH <urn:g>").statusCode());
+        }
+    }
+    @Test void failedGraphTransferRollsBackWholeRequestAndPreservesDestination() throws Exception {
+        try(var f=new Fixture()){
+            assertEquals(204,f.request("POST","/update","application/sparql-update","INSERT DATA {"+TRIPLE+"}").statusCode());
+            assertEquals(404,f.request("POST","/update","application/sparql-update",
+                    "INSERT DATA {<urn:new> <urn:p> <urn:o>}; COPY GRAPH <urn:missing> TO DEFAULT").statusCode());
+            assertFalse(f.query("?s <urn:p> <urn:o>",false).body().contains("urn:new"));
+            assertTrue(f.get("/statements?default").body().contains(TRIPLE));
+        }
+    }
+    @Test void graphTransfersAndEmptyGraphMetadataSurviveRestart() throws Exception {
+        String path=dir.resolve("transfers.mv.db").toString();
+        try(var f=new Fixture("store.path",path)){
+            assertEquals(204,f.request("POST","/update","application/sparql-update",
+                    "CREATE GRAPH <urn:empty>; INSERT DATA {"+TRIPLE+"}; MOVE DEFAULT TO GRAPH <urn:archive>").statusCode());
+        }
+        try(var f=new Fixture("store.path",path)){
+            assertEquals(200,f.get("/statements?graph=urn:empty").statusCode());
+            assertEquals("",f.get("/statements?default").body());
+            assertTrue(f.get("/statements?graph=urn:archive").body().contains(TRIPLE));
+        }
+    }
+    @Test void clearRetainsNamedGraphWhileDropRemovesIt() throws Exception {
+        try(var f=new Fixture()){
+            assertEquals(204,f.request("POST","/update","application/sparql-update",
+                    "PREFIX x:<urn:> INSERT DATA {GRAPH x:g {x:s x:p x:o}}; CLEAR GRAPH x:g").statusCode());
+            assertEquals(200,f.get("/statements?graph=urn:g").statusCode());
+            assertEquals("",f.get("/statements?graph=urn:g").body());
+            assertEquals(204,f.request("POST","/update","application/sparql-update","DROP GRAPH <urn:g>").statusCode());
+            assertEquals(404,f.get("/statements?graph=urn:g").statusCode());
+            assertEquals(404,f.request("POST","/update","application/sparql-update","CLEAR GRAPH <urn:g>").statusCode());
+            assertEquals(204,f.request("POST","/update","application/sparql-update","CLEAR SILENT GRAPH <urn:g>; DROP SILENT GRAPH <urn:g>").statusCode());
+        }
+    }
+    @Test void namedAndAllGraphScopesPreserveDefaultGraphIdentity() throws Exception {
+        try(var f=new Fixture()){
+            String seed="INSERT DATA {"+TRIPLE+" GRAPH <urn:g> {"+TRIPLE+"}}";
+            assertEquals(204,f.request("POST","/update","application/sparql-update",seed+"; CLEAR NAMED").statusCode());
+            assertTrue(f.get("/statements?default").body().contains(TRIPLE));
+            assertEquals("",f.get("/statements?graph=urn:g").body());
+            assertEquals(204,f.request("POST","/update","application/sparql-update","DROP NAMED").statusCode());
+            assertEquals(404,f.get("/statements?graph=urn:g").statusCode());
+            assertTrue(f.get("/statements?default").body().contains(TRIPLE));
+            assertEquals(204,f.request("POST","/update","application/sparql-update",seed+"; CLEAR ALL").statusCode());
+            assertEquals(200,f.get("/statements?graph=urn:g").statusCode());
+            assertEquals("",f.get("/statements?default").body());
+            assertEquals(204,f.request("POST","/update","application/sparql-update","DROP ALL").statusCode());
+            assertEquals(404,f.get("/statements?graph=urn:g").statusCode());
+            assertEquals(200,f.get("/statements?default").statusCode());
+        }
+    }
     @Test void loadReadInsertAndDeleteWorkAcrossRequests() throws Exception {
         try(var f=new Fixture()) {
             assertEquals(204,f.request("POST","/loadrdf?format=turtle","text/turtle",TRIPLE).statusCode());

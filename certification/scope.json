@@ -2,31 +2,6 @@
   "schema_version": 1,
   "certification_status": "not_certified",
   "profiles": {
-    "sparql-select-optional-v2": {
-      "status": "partial_implementation",
-      "supported": [
-        "SELECT BGP",
-        "RDF term identity",
-        "named-graph triple patterns",
-        "projection",
-        "DISTINCT",
-        "literal LIMIT/OFFSET",
-        "condition-free OPTIONAL, including nested compatibility joins"
-      ],
-      "unsupported": [
-        "FILTER",
-        "UNION",
-        "aggregates",
-        "ordering",
-        "property paths",
-        "FROM/FROM NAMED",
-        "ASK/CONSTRUCT/DESCRIBE",
-        "updates",
-        "SERVICE",
-        "protocol",
-        "OPTIONAL with FILTER conditions"
-      ]
-    },
     "cypher-node-onehop-v1": {
       "status": "partial_implementation",
       "supported": [
@@ -51,6 +26,56 @@
         "updates",
         "procedures",
         "Bolt"
+      ]
+    },
+    "sparql-operations-v3": {
+      "status": "partial_implementation",
+      "supported": [
+        "SELECT BGP",
+        "RDF term identity",
+        "named-graph triple patterns",
+        "projection",
+        "DISTINCT",
+        "literal LIMIT/OFFSET",
+        "condition-free OPTIONAL, including nested compatibility joins",
+        "ASK through the boolean API and HTTP endpoint",
+        "UNION bag semantics",
+        "VALUES including duplicate rows and UNDEF",
+        "INSERT DATA, DELETE DATA, CREATE, COPY, MOVE and ADD through native updates",
+        "MINUS with compatibility and domain-intersection semantics",
+        "CLEAR/DROP DEFAULT, GRAPH, NAMED and ALL, including SILENT"
+      ],
+      "unsupported": [
+        "FILTER",
+        "aggregates",
+        "ordering",
+        "property paths",
+        "FROM/FROM NAMED",
+        "SERVICE",
+        "OPTIONAL with FILTER conditions",
+        "CONSTRUCT/DESCRIBE",
+        "DELETE/INSERT WHERE, DELETE WHERE and LOAD",
+        "full SPARQL protocol and service description"
+      ]
+    },
+    "owl2-rl-core-v1": {
+      "status": "partial_implementation",
+      "supported": [
+        "graph-local RDFS subset",
+        "resource equality replacement and symmetry/transitivity",
+        "equivalentClass/equivalentProperty",
+        "inverse/symmetric/transitive properties",
+        "resource-valued functional/inverse-functional properties",
+        "sameAs/differentFrom, class/property disjointness, asymmetric/irreflexive and Nothing contradiction checks"
+      ],
+      "unsupported": [
+        "full OWL 2 RL/RDF conformance",
+        "list-based axioms and property chains",
+        "restrictions, cardinality and hasKey",
+        "datatype entailment and literal equality",
+        "axiomatic triples",
+        "negative property assertions",
+        "ontology imports"
       ]
     }
   },
@@ -149,9 +174,7 @@
       "cases": [
         "sparql-filter",
         "sparql-optional-filter",
-        "sparql-union",
         "sparql-from",
-        "sparql-ask",
         "sparql-construct",
         "sparql-aggregate",
         "sparql-order",
@@ -163,6 +186,28 @@
         "cypher-update",
         "cypher-with",
         "cypher-return-star"
+      ]
+    },
+    "sparql-operations": {
+      "scope": "Selected ASK, UNION, VALUES and MINUS semantics against independent Jena evaluation; not full SPARQL conformance.",
+      "cases": [
+        "union-bags",
+        "union-nullable",
+        "union-optional",
+        "values-bags",
+        "values-undef",
+        "values-empty",
+        "values-join",
+        "union-distinct",
+        "union-limit",
+        "ask-true",
+        "ask-false",
+        "ask-unit",
+        "minus-bags",
+        "minus-disjoint",
+        "minus-undef",
+        "minus-empty-mapping",
+        "minus-union"
       ]
     }
   },
