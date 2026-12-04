@@ -17,6 +17,7 @@ final class CompatibilityJoin extends PullCursor {
     private final Supplier<CloseableIterator<QueryRow>> left;
     private final Function<QueryRow,CloseableIterator<QueryRow>> right;
     private final boolean optional;
+    private final java.util.Optional<io.euphorya.algebra.RdfExpression> condition;
     private final QueryBudget budget;
     private final QueryMetrics metrics;
     private final MemoryAccount memory;
@@ -26,8 +27,8 @@ final class CompatibilityJoin extends PullCursor {
     private boolean matched;
     CompatibilityJoin(Supplier<CloseableIterator<QueryRow>> left,
                       Function<QueryRow,CloseableIterator<QueryRow>> right, boolean optional,
-                      QueryBudget budget, QueryMetrics metrics, MemoryAccount memory) {
-        super(budget); this.left=left; this.right=right; this.optional=optional;
+                      QueryBudget budget, QueryMetrics metrics, MemoryAccount memory, java.util.Optional<io.euphorya.algebra.RdfExpression> condition) {
+        super(budget); this.condition=condition; this.left=left; this.right=right; this.optional=optional;
         this.budget=budget; this.metrics=metrics; this.memory=memory;
     }
     @Override protected QueryRow fetch() {
@@ -38,9 +39,10 @@ final class CompatibilityJoin extends PullCursor {
                 while (inner.hasNext()) {
                     var candidate=inner.next(); metrics.increment(JOIN_CANDIDATES);
                     if (compatible(row,candidate)) {
-                        matched=true;
                         var values=new HashMap<>(row.values()); values.putAll(candidate.values());
-                        return new QueryRow(values);
+                        var joined=new QueryRow(values);
+                        if(condition.isPresent()&&!RdfExpressions.test(condition.get(),joined))continue;
+                        matched=true;return joined;
                     }
                 }
                 inner.close(); inner=null;

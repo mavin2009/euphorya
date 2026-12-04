@@ -110,19 +110,41 @@ public final class PlanMetadataWeight {
                         case ResultStage.Slice ignored -> { }
                     }
                 }
+                case io.euphorya.algebra.RdfExpression expression -> {
+                    switch(expression){
+                        case io.euphorya.algebra.RdfExpression.Variable v -> add(v.name());
+                        case io.euphorya.algebra.RdfExpression.Constant c -> add(c.value());
+                        case io.euphorya.algebra.RdfExpression.Call c -> add(c.op(),c.arguments());
+                    }
+                }
+                case io.euphorya.algebra.SolutionModifier.Key key -> add(key.expression());
+                case io.euphorya.algebra.SolutionModifier modifier -> {
+                    switch(modifier){
+                        case io.euphorya.algebra.SolutionModifier.Project p -> add(p.variables());
+                        case io.euphorya.algebra.SolutionModifier.Order o -> add(o.keys());
+                        case io.euphorya.algebra.SolutionModifier.Distinct ignored -> {}
+                        case io.euphorya.algebra.SolutionModifier.Slice ignored -> {}
+                    }
+                }
                 case PhysicalPlan plan -> {
                     switch (plan) {
+                        case PhysicalPlan.Modify m -> add(m.input(),m.modifier());
+                        case PhysicalPlan.Filter f -> add(f.input(),f.condition());
+                        case PhysicalPlan.Extend e -> add(e.input(),e.variable(),e.expression());
                         case PhysicalPlan.Minus m -> add(m.left(),m.right());
                         case PhysicalPlan.Union u -> add(u.left(),u.right());
                         case PhysicalPlan.Values v -> {add(v.variables());for(var row:v.bindings())add(row.values());}
                         case PhysicalPlan.Unit ignored -> { }
                         case PhysicalPlan.Scan scan -> add(scan.relation(), scan.path());
                         case PhysicalPlan.Join join -> add(join.left(), join.right(), join.distinct(), join.algorithm(), join.buildSide());
-                        case PhysicalPlan.CompatibilityJoin join -> add(join.left(), join.right());
+                        case PhysicalPlan.CompatibilityJoin join -> add(join.left(), join.right(),join.condition());
                     }
                 }
                 case LogicalPlan plan -> {
                     switch (plan) {
+                        case LogicalPlan.Order o -> add(o.input(),o.keys());
+                        case LogicalPlan.Filter f -> add(f.input(),f.condition());
+                        case LogicalPlan.Extend e -> add(e.input(),e.variable(),e.expression());
                         case LogicalPlan.Minus m -> add(m.left(),m.right());
                         case LogicalPlan.Union u -> add(u.left(),u.right());
                         case LogicalPlan.Values v -> {add(v.variables());for(var row:v.rows())add(row.values());}
@@ -130,7 +152,7 @@ public final class PlanMetadataWeight {
                         case LogicalPlan.Match match -> add(match.graph(), match.subject(), match.predicate(), match.object());
                         case LogicalPlan.PropertyMatch match -> add(match.pattern());
                         case LogicalPlan.Join join -> add(join.left(), join.right());
-                        case LogicalPlan.LeftJoin join -> add(join.left(), join.right());
+                        case LogicalPlan.LeftJoin join -> add(join.left(), join.right(),join.condition());
                         case LogicalPlan.Project project -> add(project.input(), project.variables());
                         case LogicalPlan.GraphProject project -> add(project.input(), project.items());
                         case LogicalPlan.Distinct distinct -> add(distinct.input());

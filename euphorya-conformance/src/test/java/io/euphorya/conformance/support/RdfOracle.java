@@ -38,7 +38,7 @@ public final class RdfOracle {
         return new Results(columns,rows);
     }
     public static Results actual(EuphoryaEngine engine,String query,String base,boolean optimized) {
-        var budget=budget();var options=optimized?PlannerOptions.defaults(budget.memoryBytes()):new PlannerOptions(budget.memoryBytes(),10,100000,false,false,false,false);
+        var budget=budget();var options=optimized?PlannerOptions.defaults(budget.memoryBytes()):new PlannerOptions(budget.memoryBytes(),10,100000,false,false,false,false,false,false);
         var prepared=engine.prepare(QueryRequest.sparql(query,base),options,budget);
         var columns=prepared.stages().stream().filter(s->s instanceof ResultStage.Project).map(s->((ResultStage.Project)s).variables()).reduce((a,b)->b).orElseThrow();
         try(var execution=prepared.execute(budget)) {

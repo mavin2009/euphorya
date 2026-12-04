@@ -38,9 +38,19 @@ public sealed interface LogicalPlan {
     record Join(LogicalPlan left, LogicalPlan right) implements LogicalPlan {
         public Join { Objects.requireNonNull(left); Objects.requireNonNull(right); }
     }
-    /** SPARQL compatibility left join with an implicit true condition. */
-    record LeftJoin(LogicalPlan left, LogicalPlan right) implements LogicalPlan {
-        public LeftJoin { Objects.requireNonNull(left); Objects.requireNonNull(right); }
+    /** SPARQL compatibility left join; an absent condition is true. */
+    record LeftJoin(LogicalPlan left, LogicalPlan right, java.util.Optional<RdfExpression> condition) implements LogicalPlan {
+        public LeftJoin(LogicalPlan left,LogicalPlan right){this(left,right,java.util.Optional.empty());}
+        public LeftJoin { Objects.requireNonNull(condition); Objects.requireNonNull(left); Objects.requireNonNull(right); }
+    }
+    record Order(LogicalPlan input,List<SolutionModifier.Key> keys) implements LogicalPlan {
+        public Order {Objects.requireNonNull(input);keys=List.copyOf(keys);}
+    }
+    record Filter(LogicalPlan input,RdfExpression condition) implements LogicalPlan {
+        public Filter {Objects.requireNonNull(input);Objects.requireNonNull(condition);}
+    }
+    record Extend(LogicalPlan input,String variable,RdfExpression expression) implements LogicalPlan {
+        public Extend {Objects.requireNonNull(input);Objects.requireNonNull(variable);Objects.requireNonNull(expression);}
     }
     record Project(LogicalPlan input, List<String> variables) implements LogicalPlan {
         public Project { Objects.requireNonNull(input); variables = List.copyOf(variables); }

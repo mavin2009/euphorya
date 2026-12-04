@@ -70,6 +70,16 @@ class MaterializedFederationIT {
                     +"?s <urn:lake:parquet/scores/column/id> ?id . ?s <urn:lake:parquet/scores/column/score> ?score . ?c <urn:city> ?city . ?c <urn:region> ?region}","urn:lake:");
             try(var session=registration.open(budget());var cache=new MaterializedQueryCache()) {
                 var engine=new EuphoryaEngine(session.rdf("default",nativeData),session.graph("default"));
+                var ranked=QueryRequest.sparql(request.text().replace("SELECT ?id ?name ?score ?region","SELECT ?id ?name ?doubled ?region")
+                        .replace("}"," FILTER(?score >= 110 && ?region = 'UK') BIND(?score * 2 AS ?doubled)}")+" ORDER BY DESC(?doubled) LIMIT 3","urn:lake:");
+                try(var execution=engine.query(ranked,budget())){
+                    var rankedRows=new ArrayList<QueryRow>();execution.forEachRemaining(rankedRows::add);
+                    assertEquals(List.of(text("p18"),text("p16"),text("p14")),rankedRows.stream().map(r->r.values().get("id")).toList());
+                    assertEquals(List.of("236","232","228"),rankedRows.stream().map(r->((Term.Literal)r.values().get("doubled")).lexical()).toList());
+                    assertTrue(rankedRows.stream().allMatch(r->text("UK").equals(r.values().get("region"))));
+                    assertEquals(0,execution.metrics().retainedBytes());
+                    assertEquals(execution.metrics().count(CURSORS_OPENED),execution.metrics().count(CURSORS_CLOSED));
+                }
                 try(var materialized=engine.materialize(request,cache,budget())) {
                     assertEquals(20,materialized.rowCount());int csvReads=people.scans.get(),sqlReads=locations.scans.get(),parquetReads=scores.scans.get();
                     assertTrue(csvReads>0&&sqlReads>0&&parquetReads>0);

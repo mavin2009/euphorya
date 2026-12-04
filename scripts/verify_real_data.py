@@ -172,6 +172,15 @@ def verify_native(command, work, rows, dataset, assertions, schema):
         join = 'SELECT ?id ?network WHERE {?e <urn:usgs:id> ?id . ?e <urn:usgs:reportedBy> ?n . ?n <urn:usgs:code> ?network}'
         same(values(query(base, join), 'id', 'network'), [(r['id'],r['net']) for r in rows], 'native network join')
         passed('native_multi_entity_join', rows=len(rows), networks=len({r['net'] for r in rows}))
+        ranked_query = ('SELECT ?id ?network ?doubled WHERE {?e <urn:usgs:id> ?id . ?e <urn:usgs:mag> ?mag . '
+                        '?e <urn:usgs:depth> ?depth . ?e <urn:usgs:reportedBy> ?n . ?n <urn:usgs:code> ?network '
+                        'FILTER(?mag >= 2 && ?depth < 100) BIND(?mag * 2 AS ?doubled)} ORDER BY DESC(?doubled) ?id LIMIT 20 OFFSET 3')
+        ranked = query(base, ranked_query)
+        wanted = sorted((r for r in rows if r['mag'] and Decimal(r['mag']) >= 2 and Decimal(r['depth']) < 100),
+                        key=lambda r: (-Decimal(r['mag']), r['id']))[3:23]
+        require([(r['id']['value'], r['network']['value'], Decimal(r['doubled']['value'])) for r in ranked] ==
+                [(r['id'], r['net'], Decimal(r['mag'])*2) for r in wanted], 'Native FILTER/BIND/ranked join sequence differs')
+        passed('native_filtered_ranked_join', rows=len(ranked), source_rows=len(rows))
         typed = query(base, 'SELECT ?id ?time ?depth WHERE {?e <urn:usgs:id> ?id . ?e <urn:usgs:time> ?time . ?e <urn:usgs:depth> ?depth}')
         same([(r['id']['value'],r['time']['value'],Decimal(r['depth']['value'])) for r in typed],
              [(r['id'],r['time'],Decimal(r['depth'])) for r in rows], 'native dates and depths')
@@ -253,6 +262,12 @@ def verify_csv(command, work, rows):
         require(all(r['mag'].get('datatype', XSD+'string') == XSD+'string' for r in result), 'CSV lexical type preservation changed')
         require(sum(r['error']['value'] == '' for r in result) == 84, 'CSV empty cells were not preserved')
         passed('csv_http_exact_join_and_optional', rows=len(rows))
+        ranked_text = ('SELECT ?id ?place WHERE {?e <'+prefix+'id> ?id . ?e <'+prefix+'place> ?place '
+                       'FILTER(STRLEN(?place) > 0)} ORDER BY ?id LIMIT 7 OFFSET 2')
+        ranked = values(query(base,ranked_text), 'id', 'place')
+        wanted = [(r['id'],r['place']) for r in sorted(rows,key=lambda r:r['id']) if r['place']][2:9]
+        require(ranked == wanted, 'CSV FILTER/ORDER BY/LIMIT sequence differs')
+        passed('csv_filtered_ranked_join', rows=len(ranked), source_rows=len(rows))
         for row in (rows[0],rows[len(rows)//2],rows[-1]):
             point = 'SELECT ?place WHERE {?e <'+prefix+'id> '+literal(row['id'])+' . ?e <'+prefix+'place> ?place}'
             for attempt in range(2):

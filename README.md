@@ -347,11 +347,35 @@ These are per-engine compilation limits, not execution-concurrency or heap limit
 
 `session.cardinalities()` exposes exact row-count evidence from successful complete unfiltered scans. Partial, filtered, cancelled, or failed scans do not establish table-wide counts. Query budgets govern cancellation, deadlines, and accounted retained execution state; spill is still pending.
 
+## SPARQL filtering and ordered queries
+
+SELECT and ASK support `FILTER`, `BIND`, expression projections, conditional `OPTIONAL`, `ORDER BY`, `REDUCED`, and SELECT subqueries over the implemented algebra. Expressions include numeric arithmetic/comparison, boolean logic, `sameTerm`, `BOUND`, `IF`, `COALESCE`, `IN`/`NOT IN`, RDF type tests, `STR`, `LANG`, `DATATYPE`, `STRLEN`, case conversion, `CONTAINS`, `STRSTARTS`, `STRENDS`, `LANGMATCHES`, and `CONCAT`.
+
+```sparql
+SELECT ?subject ?score ?doubled
+WHERE {
+  ?subject <urn:score> ?score .
+  ?subject <urn:category> <urn:active> .
+  FILTER(?score >= 10)
+  BIND(?score * 2 AS ?doubled)
+}
+ORDER BY DESC(?doubled) ?subject
+LIMIT 20
+```
+
+The planner pushes safe conjuncts into fully bound scans before joining. `sameTerm(?variable, constant)` and IRI equality can become exact source bindings; numeric `=` retains value comparison so different lexical forms are not lost. Residuals preserve source lookup and batch capabilities. `PlannerOptions.predicatePushdown` disables this optimization for comparison. Fully bound subquery/VALUES/UNION regions use the same cost model for hash, scalar, memoized, and eligible batched index joins; nullable regions retain SPARQL compatibility semantics.
+
+Eligible `ORDER BY ... OFFSET ... LIMIT` plans retain at most `OFFSET + LIMIT` candidates in a heap, evaluate and decode sort expressions once per input row, and preserve all required comparisons before slicing. DISTINCT is a barrier to that bound. Sorting still reads its input; unbounded sorting consumes accounted memory and fails at the query budget because disk spill is not implemented. Cursors release retained state on exhaustion, early close, cancellation, and failures.
+
+FILTER discards expression-error rows; BIND leaves an errored target unbound; OPTIONAL tests its condition against the merged mapping before deciding whether to emit an unmatched left row. Boolean operators, IF and COALESCE preserve their error/short-circuit semantics. Resource failures propagate rather than becoming unbound values. Numeric inputs/arithmetic and CONCAT have a 65,536-character scalar limit. Invalid numeric/boolean lexical EBVs and NaN relational operators follow [SPARQL expression rules](https://www.w3.org/TR/sparql11-query/#expressions); dedicated normative tests cover these cases where the pinned independent evaluator differs.
+
+Controlled 10,000-row fixtures reduce examined rows from **20,000 to 2** for a selective exact-term join, and join candidates from **10,000 to 10** for a numeric residual. `OFFSET 5 LIMIT 10` sorting uses **16,860 bytes of accounted retained state**. A 1,000-row subquery join examines **2,000 rows**, rather than rescanning one branch per outer row. These are deterministic work/memory checks, not throughput claims. Integration tests also execute filtered, ranked joins across native RDF, CSV, JDBC and Parquet, and verify that filtered JDBC batches retain the two-read path for 64 probes.
+
 ## Supported scope
 
 | Area | Current support | Remaining work |
 |---|---|---|
-| SPARQL | SELECT/ASK, BGP, UNION, VALUES/UNDEF, MINUS, condition-free OPTIONAL, projection, DISTINCT, slices; native data and graph-transfer updates | Full expressions, FILTER, paths, broader algebra and update operations |
+| SPARQL | SELECT/ASK, BGP, UNION, VALUES/UNDEF, MINUS, conditional OPTIONAL, FILTER/BIND, scalar expressions, ORDER BY/top-k, subqueries, DISTINCT/REDUCED, slices; native data and graph-transfer updates | Remaining scalar functions, aggregates, EXISTS, paths, broader query forms and updates |
 | Cypher | Node scans and one fixed relationship, labels/directions, property projection, DISTINCT, slices | WHERE, multi-hop/variable-length traversal, broader clauses and writes |
 | CSV | Full-column type validation, direct reads, bounded adaptive/eager offset indexes | Persistent generation-safe auxiliary indexes and richer predicates |
 | JDBC | Metadata mapping, projected/equality reads, bounded correlated batches, statement reuse, cardinality feedback | Cypher join batching, broader driver qualification, shared snapshot coordination |
@@ -359,22 +383,23 @@ These are per-engine compilation limits, not execution-concurrency or heap limit
 | Native graph storage | Atomic RDF mutations, immutable snapshots, optional MVStore persistence and bounded RDFS/OWL RL core inference; in-memory property graphs | Disk-based RDF indexes, durable property graphs, partitioning |
 | Scale | Local streaming execution, bounded compilation admission, and bounded metadata/execution state | Distributed exchanges, execution backpressure, spill, recovery |
 
-The remaining SPARQL completion work includes FILTER/BIND and expression error semantics; ORDER BY and aggregates/GROUP BY/HAVING; EXISTS/NOT EXISTS and subqueries; property paths; FROM/FROM NAMED and SERVICE; CONSTRUCT/DESCRIBE; DELETE/INSERT WHERE, DELETE WHERE and LOAD; and full protocol/service-description coverage. Full OWL 2 RL additionally requires the rule families listed above and a complete normative/differential test inventory. These are outstanding implementation tasks, not certified features.
+The remaining SPARQL completion work includes aggregates/GROUP BY/HAVING; EXISTS/NOT EXISTS; remaining scalar functions, casts, regex and date/time value comparison; property paths; FROM/FROM NAMED and SERVICE; CONSTRUCT/DESCRIBE; DELETE/INSERT WHERE, DELETE WHERE and LOAD; and full protocol/service-description coverage. Full OWL 2 RL additionally requires the rule families listed above and a complete normative/differential test inventory. These are outstanding implementation tasks, not certified features.
 
 Unsupported constructs fail explicitly. SPARQL and Cypher retain their own identity, null, bag, and traversal rules throughout planning and execution.
 
 ## Verification
 
-The latest local verification passed **422 Java tests and nine Python gate tests**, with no failures or skips. Selected compatibility coverage includes:
+The latest local verification passed **490 Java tests and nine Python gate tests**, with no failures or skips. The gate records the tested source fingerprint. Selected compatibility coverage includes:
 
 - 28 W3C basic SPARQL cases.
 - Five selected openCypher M23 scenarios.
 - 600 generated SPARQL queries compared with Jena under optimized and baseline configurations.
+- Differential expression/error, FILTER/BIND, conditional OPTIONAL, ordering and subquery cases with optimizations enabled and disabled; ordered cases compare result sequences as well as bags.
 - Explicit rejection boundaries, source failure/cleanup probes, storage recovery smoke tests, concurrent cache tests, compilation saturation/cancellation probes, same-query compilation coordination, mixed-language concurrent native graph execution, and HTTP/configuration compatibility tests. Native HTTP tests additionally cover graph lifecycle, atomic malformed-batch rejection, persistence restart, inference retraction, media negotiation and read-only source boundaries; store tests inject write/commit/close failures.
 
 In the controlled compilation test, eight simultaneous identical misses invoke one compiler and reuse its retained result for seven followers while unrelated work progresses. The mixed native-graph fixture executes 64 SPARQL/Cypher queries over 1,000-row graphs with exactly four cached compilation stages (two syntax, two physical), versus 128 stages with caching disabled. These are work-count and correctness checks, not production throughput measurements.
 
-A real H2 fixture executes 64 correlated probes in two combined reads instead of 64 scalar reads, with identical result bags across duplicate rows/requests, nulls, composite bindings, empty projections and case-insensitive database collation. CSV and Parquet fallback paths retain exact results and close their cursors and accounted buffers. This verifies the source API; it does not establish faster end-to-end graph queries yet.
+A real H2 fixture executes 64 correlated probes in two combined reads instead of 64 scalar reads, with identical result bags across duplicate rows/requests, nulls, composite bindings, empty projections and case-insensitive database collation. CSV and Parquet fallback paths retain exact results and close their cursors and accounted buffers. The SPARQL federation tests also verify this reduction with scan residuals, while preserving result bags. These counters do not measure production latency.
 
 Run the real-data acceptance suite locally:
 
@@ -384,7 +409,7 @@ bash scripts/verify-real-data.sh
 
 It builds the current CLI and starts separate JVM server processes against a pinned **471-event USGS catalog from January 1, 2024**. The original CSV and its source URL/SHA-256 are in [the fixture provenance](euphorya-cli/src/test/resources/usgs/provenance.json). Credit: U.S. Geological Survey; USGS-produced data are [public domain](https://www.usgs.gov/faqs/are-usgs-reportspublications-copyrighted). Tests use this frozen input offline, after Maven dependencies have been resolved.
 
-Python's CSV reader supplies independent expected result bags. Checks cover all 471 records, a 13-network join, exact timestamps and decimal depths, 84 absent RDF optional values, JSON/XML responses, all five RDF format roundtrips, graph isolation, mutations/rollback, inference retraction, persistence across JVM restart, and direct CSV access through SPARQL HTTP and the Cypher CLI. RDF is rendered only as a test fixture with a small explicit test ontology; connector tests query the original CSV directly. CSV intentionally preserves empty cells as empty strings (`\N` is the null marker) and keeps mixed integer/decimal spellings as text; the test verifies those semantics separately from the explicitly typed RDF fixture.
+Python's CSV reader supplies independent expected result bags. Checks cover all 471 records, a 13-network join, filtered/ranked numeric and CSV queries, exact timestamps and decimal depths, 84 absent RDF optional values, JSON/XML responses, all five RDF format roundtrips, graph isolation, mutations/rollback, inference retraction, persistence across JVM restart, and direct CSV access through SPARQL HTTP and the Cypher CLI. RDF is rendered only as a test fixture with a small explicit test ontology; connector tests query the original CSV directly. CSV intentionally preserves empty cells as empty strings (`\N` is the null marker) and keeps mixed integer/decimal spellings as text; the test verifies those semantics separately from the explicitly typed RDF fixture.
 
 The suite writes its checks, dataset/source fingerprints and startup logs to `target/real-data/`. It is a correctness acceptance test, not a throughput or hyperscale benchmark. It does not add any push-triggered build.
 

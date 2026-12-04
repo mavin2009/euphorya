@@ -51,6 +51,9 @@ class CostPlannerTest {
     }
     private void collect(PhysicalPlan p, Set<String> seen) {
         switch (p) {
+            case PhysicalPlan.Modify ignored -> throw new AssertionError("Unexpected modifier in BGP fixture");
+            case PhysicalPlan.Filter ignored -> throw new AssertionError("Unexpected FILTER in BGP fixture");
+            case PhysicalPlan.Extend ignored -> throw new AssertionError("Unexpected BIND in BGP fixture");
             case PhysicalPlan.Minus ignored -> throw new AssertionError("Unexpected MINUS in BGP fixture");
             case PhysicalPlan.Values ignored -> { }
             case PhysicalPlan.Union ignored -> throw new AssertionError("Unexpected union in BGP fixture");

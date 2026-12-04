@@ -123,6 +123,9 @@ public final class QueryBenchmark {
             case PhysicalPlan.Scan s->output.add(s);
             case PhysicalPlan.CompatibilityJoin j->{scans(j.left(),output);scans(j.right(),output);}
             case PhysicalPlan.Join j->{scans(j.left(),output);scans(j.right(),output);}
+            case PhysicalPlan.Modify ignored -> throw new AssertionError("Unexpected modifier in BGP fixture");
+            case PhysicalPlan.Filter ignored -> throw new AssertionError("Unexpected FILTER in BGP fixture");
+            case PhysicalPlan.Extend ignored -> throw new AssertionError("Unexpected BIND in BGP fixture");
             case PhysicalPlan.Minus ignored -> throw new AssertionError("Unexpected MINUS in BGP fixture");
             case PhysicalPlan.Values ignored->{ }
             case PhysicalPlan.Union u->{scans(u.left(),output);scans(u.right(),output);}

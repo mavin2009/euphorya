@@ -14,6 +14,9 @@ public sealed interface PhysicalPlan {
     default Set<String> definitelyBoundVariables() {
         return switch (this) {
             case Unit ignored -> Set.of();
+            case Modify m -> {var names=new HashSet<>(m.input().definitelyBoundVariables());names.retainAll(m.variables());yield Set.copyOf(names);}
+            case Filter f -> f.input().definitelyBoundVariables();
+            case Extend e -> e.input().definitelyBoundVariables();
             case Minus m -> m.left().definitelyBoundVariables();
             case Values v -> {
                 var bound=new HashSet<>(v.variables());for(var row:v.bindings())bound.retainAll(row.values().keySet());yield Set.copyOf(bound);
@@ -31,6 +34,37 @@ public sealed interface PhysicalPlan {
         };
     }
     default double peakMemoryBytes() { return 0; }
+    record Modify(PhysicalPlan input,io.euphorya.algebra.SolutionModifier modifier) implements PhysicalPlan {
+        public Modify {java.util.Objects.requireNonNull(input);java.util.Objects.requireNonNull(modifier);}
+        public double rows(){return modifier instanceof io.euphorya.algebra.SolutionModifier.Slice s?Math.min(s.limit(),Math.max(0,input.rows()-s.offset())):input.rows();}
+        public double cost(){return Math.min(1e100,input.cost()+input.rows());}
+        public long rowBytes(){return input.rowBytes();}
+        public Set<String> variables(){return modifier instanceof io.euphorya.algebra.SolutionModifier.Project p?Set.copyOf(p.variables()):input.variables();}
+        public Map<String,Double> distinct(){var d=new java.util.HashMap<>(input.distinct());d.keySet().retainAll(variables());d.replaceAll((k,v)->Math.min(v,rows()));return Map.copyOf(d);}
+        public double peakMemoryBytes(){
+            if(modifier instanceof io.euphorya.algebra.SolutionModifier.Order o)return input.peakMemoryBytes()+Math.min(o.maxRows(),input.rows())*(rowBytes()+256d+256d*o.keys().size());
+            if(modifier instanceof io.euphorya.algebra.SolutionModifier.Distinct)return input.peakMemoryBytes()+input.rows()*(rowBytes()+128d);
+            return input.peakMemoryBytes();
+        }
+    }
+    record Filter(PhysicalPlan input,io.euphorya.algebra.RdfExpression condition) implements PhysicalPlan {
+        public Filter {java.util.Objects.requireNonNull(input);java.util.Objects.requireNonNull(condition);}
+        public double rows(){return input.rows();}
+        public double cost(){return Math.min(1e100,input.cost()+input.rows());}
+        public long rowBytes(){return input.rowBytes();}
+        public Set<String> variables(){return input.variables();}
+        public Map<String,Double> distinct(){return input.distinct();}
+        public double peakMemoryBytes(){return input.peakMemoryBytes();}
+    }
+    record Extend(PhysicalPlan input,String variable,io.euphorya.algebra.RdfExpression expression) implements PhysicalPlan {
+        public Extend {java.util.Objects.requireNonNull(input);java.util.Objects.requireNonNull(variable);java.util.Objects.requireNonNull(expression);}
+        public double rows(){return input.rows();}
+        public double cost(){return Math.min(1e100,input.cost()+input.rows());}
+        public long rowBytes(){return input.rowBytes()+192;}
+        public Set<String> variables(){var names=new HashSet<>(input.variables());names.add(variable);return Set.copyOf(names);}
+        public Map<String,Double> distinct(){return input.distinct();}
+        public double peakMemoryBytes(){return input.peakMemoryBytes();}
+    }
     record Values(Set<String> variables,java.util.List<io.euphorya.model.QueryRow> bindings) implements PhysicalPlan {
         public Values {var validated=new io.euphorya.algebra.LogicalPlan.Values(variables,bindings);variables=validated.variables();bindings=validated.rows();}
         public double rows(){return bindings.size();}
@@ -74,8 +108,9 @@ public sealed interface PhysicalPlan {
      * Indexed execution is legal only for a fully bound right scan and guaranteed left keys.
      */
     record CompatibilityJoin(PhysicalPlan left, PhysicalPlan right, boolean optional, boolean indexed,
-                             double rows, double cost) implements PhysicalPlan {
-        public CompatibilityJoin { java.util.Objects.requireNonNull(left); java.util.Objects.requireNonNull(right); }
+                             double rows, double cost, java.util.Optional<io.euphorya.algebra.RdfExpression> condition) implements PhysicalPlan {
+        public CompatibilityJoin(PhysicalPlan left,PhysicalPlan right,boolean optional,boolean indexed,double rows,double cost){this(left,right,optional,indexed,rows,cost,java.util.Optional.empty());}
+        public CompatibilityJoin { java.util.Objects.requireNonNull(condition); java.util.Objects.requireNonNull(left); java.util.Objects.requireNonNull(right); }
         @Override public long rowBytes() { return Math.addExact(left.rowBytes(), right.rowBytes()); }
         @Override public Set<String> variables() {
             var vars = new HashSet<>(left.variables()); vars.addAll(right.variables()); return Set.copyOf(vars);

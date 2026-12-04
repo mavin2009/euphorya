@@ -26,12 +26,10 @@ class UnsupportedBoundaryIT {
             public CloseableIterator<Edge> edges(GraphValue.EntityId id,PropertyPattern.Direction direction,Set<String> types,QueryBudget budget,QueryMetrics metrics){throw new AssertionError("Unsupported query read edges");}
         };
         var engine=new EuphoryaEngine(rdf,graph);var cases=new LinkedHashMap<String,QueryRequest>();
-        cases.put("sparql-filter",QueryRequest.sparql("SELECT ?s WHERE {?s ?p ?o FILTER(?o = 1)}","urn:base:"));
-        cases.put("sparql-optional-filter",QueryRequest.sparql("SELECT ?s WHERE {?s ?p ?o OPTIONAL {?s <urn:x> ?v FILTER(?v = 1)}}","urn:base:"));
+        cases.put("sparql-unknown-function",QueryRequest.sparql("SELECT ?s WHERE {?s ?p ?o FILTER(<urn:unknown>(?o))}","urn:base:"));
         cases.put("sparql-from",QueryRequest.sparql("SELECT ?s FROM <urn:graph> WHERE {?s ?p ?o}","urn:base:"));
         cases.put("sparql-construct",QueryRequest.sparql("CONSTRUCT {?s ?p ?o} WHERE {?s ?p ?o}","urn:base:"));
         cases.put("sparql-aggregate",QueryRequest.sparql("SELECT (COUNT(*) AS ?count) WHERE {?s ?p ?o}","urn:base:"));
-        cases.put("sparql-order",QueryRequest.sparql("SELECT ?s WHERE {?s ?p ?o} ORDER BY ?s","urn:base:"));
         cases.put("sparql-path",QueryRequest.sparql("SELECT ?s WHERE {?s <urn:p>+ ?o}","urn:base:"));
         cases.put("sparql-service",QueryRequest.sparql("SELECT ?s WHERE {SERVICE <http://example.invalid/> {?s ?p ?o}}","urn:base:"));
         cases.put("cypher-filter",QueryRequest.cypher("MATCH (n) WHERE n.age > 1 RETURN n","g"));

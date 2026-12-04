@@ -75,7 +75,8 @@ class SelectExecutionTest {
         var engine=engine();
         assertThrows(UnsupportedOperationException.class,()->engine.query(QueryRequest.cypher("MATCH (n) RETURN n","default"),budget()));
         assertThrows(IllegalArgumentException.class,()->engine.query(new QueryRequest(QueryLanguage.SPARQL_11,"SELECT * WHERE {?s ?p ?o}","unknown",Optional.empty()),budget()));
-        assertThrows(UnsupportedOperationException.class,()->engine.query(request("SELECT ?s WHERE { {SELECT ?s WHERE {?s <urn:name> ?n} LIMIT 1} ?s <urn:status> ?t }"),budget()));
+        // The subquery selects b before the outer join; flattening the slice would incorrectly return a.
+        assertTrue(results(engine,"SELECT ?s WHERE { {SELECT ?s WHERE {?s <urn:name> ?n} ORDER BY DESC(?s) LIMIT 1} ?s <urn:status> ?t }").isEmpty());
     }
     @Test void optimizedAndNonIndexedPlansMatchIndependentBagOracleOnSeededData() {
         var random=new Random(82421);

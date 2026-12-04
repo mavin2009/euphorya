@@ -18,6 +18,9 @@ public record QueryTemplate(ParsedQuery parsed, List<LogicalPlan.Match> rdfPatte
     public java.util.Set<String> outputVariables() { return variables(parsed.plan()); }
     private static java.util.Set<String> variables(LogicalPlan plan) {
         return switch (plan) {
+            case LogicalPlan.Order o -> variables(o.input());
+            case LogicalPlan.Filter f -> variables(f.input());
+            case LogicalPlan.Extend e -> union(variables(e.input()),java.util.Set.of(e.variable()));
             case LogicalPlan.Project p -> java.util.Set.copyOf(p.variables());
             case LogicalPlan.GraphProject p -> p.items().stream().map(LogicalPlan.GraphProjection::name).collect(java.util.stream.Collectors.toUnmodifiableSet());
             case LogicalPlan.Distinct d -> variables(d.input());
@@ -58,6 +61,9 @@ public record QueryTemplate(ParsedQuery parsed, List<LogicalPlan.Match> rdfPatte
                 case LogicalPlan.PropertyMatch match -> graph.add(match.pattern());
                 case LogicalPlan.Join join -> { pending.push(join.right()); pending.push(join.left()); }
                 case LogicalPlan.LeftJoin join -> { pending.push(join.right()); pending.push(join.left()); }
+                case LogicalPlan.Order o -> pending.push(o.input());
+                case LogicalPlan.Filter f -> pending.push(f.input());
+                case LogicalPlan.Extend e -> pending.push(e.input());
                 case LogicalPlan.Project project -> pending.push(project.input());
                 case LogicalPlan.GraphProject project -> pending.push(project.input());
                 case LogicalPlan.Distinct distinct -> pending.push(distinct.input());

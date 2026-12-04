@@ -38,18 +38,30 @@ public final class SparqlLowering {
             case EmptySet ignored -> new LogicalPlan.Values(java.util.Set.of(),java.util.List.of());
             case Join join -> new LogicalPlan.Join(lower(join.getLeftArg()), lower(join.getRightArg()));
             case LeftJoin join -> {
-                if (join.hasCondition()) throw unsupported("OPTIONAL condition");
-                yield new LogicalPlan.LeftJoin(lower(join.getLeftArg()), lower(join.getRightArg()));
+                yield new LogicalPlan.LeftJoin(lower(join.getLeftArg()),lower(join.getRightArg()),
+                        join.hasCondition()?java.util.Optional.of(new ExpressionLowering().lower(join.getCondition())):java.util.Optional.empty());
             }
-            case Filter filter -> repeatedVariable(filter);
+            case Filter filter -> {
+                var input=lower(filter.getArg());var folded=repeatedVariable(filter,input);
+                yield folded!=null?folded:new LogicalPlan.Filter(input,new ExpressionLowering().lower(filter.getCondition()));
+            }
+            case Extension extension -> {
+                LogicalPlan input=lower(extension.getArg());
+                for(var element:extension.getElements())input=new LogicalPlan.Extend(input,element.getName(),new ExpressionLowering().lower(element.getExpr()));
+                yield input;
+            }
             case Projection projection -> {
-                var names = projection.getProjectionElemList().getElements().stream().map(element -> {
-                    if (element.getProjectionAlias().isPresent() || element.getSourceExpression() != null)
-                        throw unsupported("Projection expressions/aliases");
-                    return element.getName();
-                }).toList();
-                yield new LogicalPlan.Project(lower(projection.getArg()), names);
+                LogicalPlan input=lower(projection.getArg());var names=new java.util.ArrayList<String>();
+                for(var element:projection.getProjectionElemList().getElements()){
+                    String name=element.getProjectionAlias().orElse(element.getName());
+                    if(!name.equals(element.getName()))input=new LogicalPlan.Extend(input,name,new io.euphorya.algebra.RdfExpression.Variable(element.getName()));
+                    names.add(name);
+                }
+                yield new LogicalPlan.Project(input,names);
             }
+            case Order order -> new LogicalPlan.Order(lower(order.getArg()),order.getElements().stream()
+                    .map(e->new io.euphorya.algebra.SolutionModifier.Key(new ExpressionLowering().lower(e.getExpr()),e.isAscending())).toList());
+            case Reduced reduced -> lower(reduced.getArg());
             case Distinct distinct -> new LogicalPlan.Distinct(lower(distinct.getArg()));
             case Slice slice -> new LogicalPlan.Slice(lower(slice.getArg()), Math.max(0, slice.getOffset()), slice.getLimit() < 0 ? Long.MAX_VALUE : slice.getLimit());
             case SingletonSet ignored -> new LogicalPlan.Unit();
@@ -59,18 +71,17 @@ public final class SparqlLowering {
     /** RDF4J expands a repeated endpoint into a generated variable plus sameTerm.
      * Fold only that exact, fully bound single-pattern form; this is not general FILTER lowering.
      */
-    private LogicalPlan repeatedVariable(Filter filter) {
+    private LogicalPlan repeatedVariable(Filter filter,LogicalPlan input) {
         if(!(filter.getCondition() instanceof SameTerm same)||!(same.getLeftArg() instanceof Var left)
                 ||!(same.getRightArg() instanceof Var right)||left.hasValue()||right.hasValue()
-                ||left.isAnonymous()==right.isAnonymous())throw unsupported("Filter");
+                ||left.isAnonymous()==right.isAnonymous())return null;
         Var generated=left.isAnonymous()?left:right,visible=left.isAnonymous()?right:left;
-        var input=lower(filter.getArg());
-        if(!(input instanceof LogicalPlan.Match match))throw unsupported("Filter");
+        if(!(input instanceof LogicalPlan.Match match))return null;
         var variables=new java.util.HashSet<String>();
         for(var slot:java.util.List.of(match.subject(),match.predicate(),match.object()))
             if(slot instanceof Slot.Variable v)variables.add(v.name());
         if(match.graph() instanceof GraphScope.Named n&&n.name() instanceof Slot.Variable v)variables.add(v.name());
-        if(!variables.contains(generated.getName())||!variables.contains(visible.getName()))throw unsupported("Filter");
+        if(!variables.contains(generated.getName())||!variables.contains(visible.getName()))return null;
         java.util.function.UnaryOperator<Slot> rename=slot->slot instanceof Slot.Variable v&&v.name().equals(generated.getName())
                 ?new Slot.Variable(visible.getName()):slot;
         GraphScope graph=match.graph() instanceof GraphScope.Named n?new GraphScope.Named(rename.apply(n.name())):match.graph();

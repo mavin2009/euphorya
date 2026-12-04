@@ -13,6 +13,9 @@ public record ParsedQuery(QueryLanguage language, String graph, LogicalPlan plan
         switch (plan) {
             case LogicalPlan.Match ignored -> require(language, QueryLanguage.SPARQL_11);
             case LogicalPlan.PropertyMatch ignored -> require(language, QueryLanguage.OPENCYPHER_9);
+            case LogicalPlan.Order o -> {require(language,QueryLanguage.SPARQL_11);validate(o.input(),language);}
+            case LogicalPlan.Filter f -> {require(language,QueryLanguage.SPARQL_11);validate(f.input(),language);}
+            case LogicalPlan.Extend e -> {require(language,QueryLanguage.SPARQL_11);validate(e.input(),language);}
             case LogicalPlan.Project p -> { require(language, QueryLanguage.SPARQL_11); validate(p.input(), language); }
             case LogicalPlan.GraphProject p -> { require(language, QueryLanguage.OPENCYPHER_9); validate(p.input(), language); }
             case LogicalPlan.LeftJoin j -> { require(language, QueryLanguage.SPARQL_11); validate(j.left(), language); validate(j.right(), language); }

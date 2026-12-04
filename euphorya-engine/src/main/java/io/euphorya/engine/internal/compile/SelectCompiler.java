@@ -28,6 +28,15 @@ public final class SelectCompiler {
                 && stages.getFirst() instanceof ResultStage.Project p ? Set.copyOf(p.variables()) : null;
         var regions = new RdfRegionPlanner(dataset, options, budget);
         var planning = regions.plan(region, projected);
+        // A projection preserves multiplicity; DISTINCT and other slices are top-k barriers.
+        for(var stage:stages){
+            if(stage instanceof ResultStage.Project)continue;
+            if(stage instanceof ResultStage.Slice slice){
+                var bounded=RdfRegionPlanner.limitOrder(planning.plan(),slice.offset(),slice.limit());
+                planning=new PlanningResult(bounded,planning.candidates(),planning.usedFallback(),planning.reason());
+            }
+            break;
+        }
         // Keep the projection and DISTINCT stages: the semi join only removes hidden RHS multiplicity.
         // A slice before DISTINCT (or any other shape) is a semantic barrier to this rewrite.
         if (RdfRegionPlanner.isBgp(region) && stages.size() >= 2 && stages.get(0) instanceof ResultStage.Project project

@@ -29,6 +29,9 @@ public final class RdfOperators implements QueryExecutor {
     private void validate(PhysicalPlan plan) {
         switch (plan) {
             case PhysicalPlan.Unit ignored -> { }
+            case PhysicalPlan.Modify m -> validate(m.input());
+            case PhysicalPlan.Filter f -> validate(f.input());
+            case PhysicalPlan.Extend e -> validate(e.input());
             case PhysicalPlan.Values ignored -> { }
             case PhysicalPlan.Minus m -> {validate(m.left());validate(m.right());}
             case PhysicalPlan.Union u -> {validate(u.left());validate(u.right());}
@@ -68,6 +71,27 @@ public final class RdfOperators implements QueryExecutor {
                 @Override protected QueryRow fetch() { if (emitted) return null; emitted = true; return new QueryRow(Map.of()); }
                 @Override protected void release() { }
             };
+            case PhysicalPlan.Modify m -> switch(m.modifier()){
+                case io.euphorya.algebra.SolutionModifier.Project p -> stage(operator(m.input(),c),new ResultStage.Project(p.variables()),c);
+                case io.euphorya.algebra.SolutionModifier.Distinct ignored -> stage(operator(m.input(),c),new ResultStage.Distinct(),c);
+                case io.euphorya.algebra.SolutionModifier.Slice s -> stage(operator(m.input(),c),new ResultStage.Slice(s.offset(),s.limit()),c);
+                case io.euphorya.algebra.SolutionModifier.Order o -> new OrderCursor(()->operator(m.input(),c),o,c.budget(),c.metrics(),c.memory());
+            };
+            case PhysicalPlan.Filter f -> new PullCursor(c.budget()){
+                private final CloseableIterator<QueryRow> input=operator(f.input(),c);
+                protected QueryRow fetch(){while(input.hasNext()){c.budget().check();var row=input.next();c.metrics().increment(FILTER_TESTS);if(RdfExpressions.test(f.condition(),row))return row;}return null;}
+                protected void release(){input.close();}
+            };
+            case PhysicalPlan.Extend e -> new PullCursor(c.budget()){
+                private final CloseableIterator<QueryRow> input=operator(e.input(),c);
+                protected QueryRow fetch(){
+                    if(!input.hasNext())return null;
+                    var row=input.next();var value=RdfExpressions.evaluate(e.expression(),row);
+                    if(value.isEmpty())return row;
+                    var result=new HashMap<>(row.values());result.put(e.variable(),value.get());return new QueryRow(result);
+                }
+                protected void release(){input.close();}
+            };
             case PhysicalPlan.Minus m -> new MinusCursor(()->operator(m.left(),c),()->operator(m.right(),c),c.budget(),c.metrics(),c.memory());
             case PhysicalPlan.Values v -> new PullCursor(c.budget()){
                 private final Iterator<QueryRow> rows=v.bindings().iterator();
@@ -92,7 +116,7 @@ public final class RdfOperators implements QueryExecutor {
                 for (String variable:j.right().variables())
                     if (row.values().containsKey(variable)) bound.put(variable,row.values().get(variable));
                 return scan((PhysicalPlan.Scan)j.right(),bound,c);
-            },j.optional(),c.budget(),c.metrics(),c.memory());
+            },j.optional(),c.budget(),c.metrics(),c.memory(),j.condition());
             case PhysicalPlan.Join j -> switch (j.algorithm()) {
                 case HASH -> hash(j, c);
                 case BATCHED_INDEX_NESTED_LOOP -> new BatchedIndexJoin(operator(j.left(),c),

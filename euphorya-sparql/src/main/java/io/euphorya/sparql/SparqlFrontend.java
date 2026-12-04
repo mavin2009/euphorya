@@ -24,7 +24,7 @@ public final class SparqlFrontend implements QueryFrontend {
     }
     public LogicalPlan parse(String sparql, String baseIri) {
         ParsedOperation operation;
-        try { operation = QueryParserUtil.parseOperation(org.eclipse.rdf4j.query.QueryLanguage.SPARQL, sparql, baseIri); }
+        try { operation = io.euphorya.sparql.internal.syntax.QuerySyntax.parse(sparql,baseIri); }
         catch (MalformedQueryException failure) { throw new IllegalArgumentException("Malformed SPARQL query", failure); }
         if (!(operation instanceof ParsedTupleQuery parsed)) throw unsupported("Only SELECT queries are supported");
         if (parsed.getDataset() != null) throw unsupported("FROM/FROM NAMED dataset lowering");
@@ -32,14 +32,14 @@ public final class SparqlFrontend implements QueryFrontend {
     }
     /** Query form detection uses the syntax parser, including PREFIX/BASE and comments. */
     public static boolean isAsk(String text,String baseIri) {
-        try { return QueryParserUtil.parseOperation(org.eclipse.rdf4j.query.QueryLanguage.SPARQL,text,baseIri)
+        try { return io.euphorya.sparql.internal.syntax.QuerySyntax.parse(text,baseIri)
                 instanceof org.eclipse.rdf4j.query.parser.ParsedBooleanQuery; }
         catch(MalformedQueryException failure){throw new IllegalArgumentException("Malformed SPARQL query",failure);}
     }
     public ParsedQuery parseAsk(QueryRequest request) {
         if(request.language()!=language())throw new IllegalArgumentException("SPARQL request required");
         ParsedOperation operation;
-        try {operation=QueryParserUtil.parseOperation(org.eclipse.rdf4j.query.QueryLanguage.SPARQL,request.text(),request.baseIri().orElse(null));}
+        try {operation=io.euphorya.sparql.internal.syntax.QuerySyntax.parse(request.text(),request.baseIri().orElse(null));}
         catch(MalformedQueryException failure){throw new IllegalArgumentException("Malformed SPARQL query",failure);}
         if(!(operation instanceof org.eclipse.rdf4j.query.parser.ParsedBooleanQuery parsed))
             throw new IllegalArgumentException("ASK query required");

@@ -68,6 +68,16 @@ class BatchedRdfJoinIT {
                     System.out.println("rdf_batch enabled="+batch+" metrics="+execution.metrics().counters());
                 }
                 if(baseline==null)baseline=bag;else assertEquals(baseline,bag);
+                var filtered=QueryRequest.sparql(request.text().replace("}"," FILTER(STRSTARTS(?name,'name1'))}")+" ORDER BY ?name ?link","urn:base:");
+                try(var execution=engine.prepare(filtered,options,budget()).execute(budget())){
+                    var rows=new ArrayList<QueryRow>();execution.forEachRemaining(rows::add);
+                    assertEquals(11,rows.size());
+                    assertTrue(rows.stream().allMatch(row->((Term.Literal)row.values().get("name")).lexical().startsWith("name1")));
+                    assertEquals(batch?2:0,execution.metrics().count(SQL_BATCH_READS));
+                    assertEquals(batch?2:64,execution.metrics().count(SQL_PUSHDOWNS));
+                    assertEquals(0,execution.metrics().retainedBytes());
+                    assertEquals(execution.metrics().count(CURSORS_OPENED),execution.metrics().count(CURSORS_CLOSED));
+                }
                 for(int limit:List.of(0,1)) {
                     try(var execution=engine.prepare(QueryRequest.sparql(request.text()+" LIMIT "+limit,"urn:base:"),options,budget()).execute(budget())) {
                         var rows=new ArrayList<QueryRow>();execution.forEachRemaining(rows::add);assertEquals(limit,rows.size());

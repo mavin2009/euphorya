@@ -27,6 +27,21 @@ class PlanMetadataWeightTest {
         assertEquals(Long.MAX_VALUE, PlanMetadataWeight.sparql(request, bigVersion, plan, 1L << 20));
     }
 
+    @Test void expressionsInSortFilterAndAssignmentsParticipateInCacheAdmission(){
+        var request=QueryRequest.sparql("SELECT ?v WHERE {}", "urn:base:");
+        var literal=new Term.Literal("x".repeat(20000),new Term.Iri("http://www.w3.org/2001/XMLSchema#string"),Optional.empty());
+        var expression=new RdfExpression.Constant(literal);
+        var condition=new RdfExpression.Call(RdfExpression.Op.SAME_TERM,List.of(new RdfExpression.Variable("v"),expression));
+        var logical=new LogicalPlan.Order(new LogicalPlan.Filter(new LogicalPlan.Extend(new LogicalPlan.Unit(),"v",expression),condition),List.of(new SolutionModifier.Key(expression,true)));
+        var template=QueryTemplate.of(new ParsedQuery(QueryLanguage.SPARQL_11,"default",logical));
+        long weight=PlanMetadataWeight.template(request,template,Long.MAX_VALUE);
+        assertTrue(weight>40000&&weight<100000);assertEquals(Long.MAX_VALUE,PlanMetadataWeight.template(request,template,8192));
+        var physical=new PhysicalPlan.Modify(new PhysicalPlan.Filter(new PhysicalPlan.Extend(new PhysicalPlan.Unit(),"v",expression),condition),new SolutionModifier.Order(logical.keys(),1));
+        var plan=new PreparedSelect(new ExecutionPlan(QueryLanguage.SPARQL_11,"default",physical),new PlanningResult(physical,0,false,"test"),Map.of(),List.of(),"snapshot");
+        long physicalWeight=PlanMetadataWeight.sparql(request,PlanningVersion.snapshot("snapshot"),plan,Long.MAX_VALUE);
+        assertTrue(physicalWeight>40000&&physicalWeight<100000);
+        assertEquals(Long.MAX_VALUE,PlanMetadataWeight.sparql(request,PlanningVersion.snapshot("snapshot"),plan,8192));
+    }
     @Test void weighingDoesNotInspectSourceHandlesOrReadStatistics() {
         var source = new ScanSource() {
             public Set<String> variables() { throw new AssertionError("Inspected source"); }

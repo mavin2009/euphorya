@@ -24,6 +24,11 @@ class AskExecutionTest {
         assertTrue(engine.ask(ask("# query\nPREFIX x:<urn:> ASK {GRAPH x:g {x:s x:p x:o}}"),budget()));
         assertFalse(engine.ask(ask("ASK {?s ?p ?o}"),budget()));
     }
+    @Test void booleanQueriesEvaluateFiltersAndAssignments(){
+        var engine=new EuphoryaEngine(new MemoryRdfDataset("default",List.of()));
+        assertTrue(engine.ask(ask("ASK {VALUES ?n {1 2 3} BIND(?n * 2 AS ?v) FILTER(?v > 4)}"),budget()));
+        assertFalse(engine.ask(ask("ASK {VALUES ?n {1 2 3} FILTER(?missing > 4)}"),budget()));
+    }
     @Test void preparationRejectsNonBooleanFormsAndUnsupportedAlgebra(){
         var engine=new EuphoryaEngine(new MemoryRdfDataset("default",List.of()));
         assertThrows(IllegalArgumentException.class,()->engine.prepareAsk(ask("SELECT * WHERE {}"),budget()));
