@@ -2,7 +2,7 @@ package io.euphorya.cli.command;
 
 import io.euphorya.engine.EuphoryaEngine;
 import io.euphorya.federation.AutoCatalog;
-import io.euphorya.rdf.store.NativeRdfStore;
+import io.euphorya.rdf.store.NativeStores;
 import io.euphorya.storage.StorageConfig;
 import io.euphorya.storage.mvstore.MvStoreProvider;
 import io.euphorya.model.RdfChange;
@@ -50,16 +50,20 @@ public final class Serve {
             factory=EnrichedSessions.open(config);
         } else if (config.sourceFile().isBlank()) {
             var startup = new QueryBudget(config.memoryBytes(),0,Instant.now().plusSeconds(config.timeoutSeconds()),()->false);
-            var persistence = config.storePath().isBlank() ? null : new MvStoreProvider().open(StorageConfig.local(Path.of(config.storePath())));
-            var store = new NativeRdfStore(persistence, config.maxQuads(), startup, config.inferenceProfile());
+            var persistence = config.storePath().isBlank() ? null : new MvStoreProvider().open(new StorageConfig(Path.of(config.storePath()),config.storeCacheMiB()));
+            var store = NativeStores.open(persistence, config.maxQuads(), startup, config.inferenceProfile());
             factory = new RyaHttpServer.Sessions() {
                 public RyaHttpServer.Session open(QueryBudget budget) {
                     return new RyaHttpServer.Session() {
+                        private RdfGraphStore.Snapshot pinned;private boolean mode;
                         public EuphoryaEngine engine() { return engine(false); }
-                        public EuphoryaEngine engine(boolean infer) { return new EuphoryaEngine(store.snapshot(infer,budget).dataset()); }
-                        public RdfGraphStore.Snapshot snapshot(boolean infer) { return store.snapshot(infer,budget); }
-                        public RdfGraphStore.MutationResult apply(List<RdfChange> changes) { return store.apply(changes,budget); }
-                        public void close() {}
+                        public EuphoryaEngine engine(boolean infer) { return new EuphoryaEngine(snapshot(infer).dataset()); }
+                        public RdfGraphStore.Snapshot snapshot(boolean infer) {
+                            if(pinned!=null&&mode!=infer)throw new IllegalStateException("Session already pins another inference mode");
+                            if(pinned==null){pinned=store.snapshot(infer,budget);mode=infer;}return pinned;
+                        }
+                        public RdfGraphStore.MutationResult apply(List<RdfChange> changes) { close();return store.apply(changes,budget); }
+                        public void close() { if(pinned!=null){pinned.close();pinned=null;} }
                     };
                 }
                 public void close() { store.close(); }

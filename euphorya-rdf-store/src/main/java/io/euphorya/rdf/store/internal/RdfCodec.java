@@ -26,6 +26,13 @@ public final class RdfCodec {
             return result;
         } catch (IOException | ClassCastException failure) { throw new IllegalStateException("Invalid RDF storage encoding",failure); }
     }
+    /** Exact term identity shared by the disk dictionary; independent of numeric value equality. */
+    public static byte[] termBytes(Term value){return encode(out->term(out,value));}
+    public static Term decodeTerm(byte[] bytes){
+        try(var in=new DataInputStream(new ByteArrayInputStream(bytes))){
+            var value=term(in);if(in.available()!=0)throw new IOException("Trailing term bytes");return value;
+        }catch(IOException e){throw new IllegalStateException("Invalid stored term",e);}
+    }
     private interface Write { void write(DataOutputStream out) throws IOException; }
     private static byte[] encode(Write writer) {
         try { var bytes = new ByteArrayOutputStream(); try (var out = new DataOutputStream(bytes)) { writer.write(out); } return bytes.toByteArray(); }

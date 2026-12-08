@@ -11,7 +11,8 @@ import java.util.*;
  * The initial implementation hydrates asserted data in memory; it is not a disk-indexed distributed store.
  */
 public final class NativeRdfStore implements RdfGraphStore {
-    private record State(Set<Quad> quads,Set<Optional<Term.Iri>> graphs,long revision) {}
+    private record State(Set<Quad> quads,Set<Optional<Term.Iri>> graphs,long revision,long bytes) {}
+    private Snapshot cachedAsserted;
     private volatile State state;
     private final KeyValueStore persistence;
     private final int maxQuads;
@@ -22,8 +23,8 @@ public final class NativeRdfStore implements RdfGraphStore {
     }
     public NativeRdfStore(KeyValueStore persistence,int maxQuads,QueryBudget budget,InferenceProfile profile) {
         this.inferenceProfile=Objects.requireNonNull(profile);
-        if(maxQuads < 1) throw new IllegalArgumentException("Positive store limit required");
-        this.persistence=persistence;this.maxQuads=maxQuads;
+        if(maxQuads < 0) throw new IllegalArgumentException("Nonnegative store quota required");
+        this.persistence=persistence;this.maxQuads=maxQuads==0?Integer.MAX_VALUE:maxQuads;
         try {
             var quads=new LinkedHashSet<Quad>();var graphs=new HashSet<Optional<Term.Iri>>();graphs.add(Optional.empty());
             if(persistence!=null) try(var tx=persistence.begin(KeyValueStore.Mode.READ)) {
@@ -36,32 +37,36 @@ public final class NativeRdfStore implements RdfGraphStore {
                         var decoded=RdfCodec.decode(rows.next().key());
                         if(decoded instanceof Quad q){quads.add(q);loadedBytes+=RdfsClosure.charge(q);}
                         else {graphs.add(Optional.of((Term.Iri)decoded));loadedBytes+=128L+4L*((Term.Iri)decoded).value().length();}
-                        if(quads.size()>maxQuads||graphs.size()>maxQuads+1L||loadedBytes>budget.memoryBytes())
+                        if(quads.size()>this.maxQuads||graphs.size()>this.maxQuads+1L||loadedBytes>budget.memoryBytes())
                             throw new LimitExceeded("Native recovery budget exceeded");
                     }
                 }
             }
-            validate(quads,graphs,budget);state=new State(Set.copyOf(quads),Set.copyOf(graphs),0);
+            long bytes=validate(quads,graphs,budget);state=new State(Set.copyOf(quads),Set.copyOf(graphs),0,bytes);
         }catch(RuntimeException error){if(persistence!=null)try{persistence.close();}catch(RuntimeException cleanup){error.addSuppressed(cleanup);}throw error;}
     }
     private void check(){if(closed||failed)throw new IllegalStateException("RDF store is closed or requires recovery");}
-    private void validate(Set<Quad> quads,Set<Optional<Term.Iri>> graphs,QueryBudget budget) {
+    private long validate(Set<Quad> quads,Set<Optional<Term.Iri>> graphs,QueryBudget budget) {
         budget.check();if(quads.size()>maxQuads||graphs.size()>maxQuads+1L)throw new LimitExceeded("Native store count limit exceeded");
         long bytes=128L*graphs.size();
         for(var q:quads){budget.check();if(q.graph().filter(g->!(g instanceof Term.Iri)).isPresent())throw new UnsupportedOperationException("IRI graph names required");bytes+=RdfsClosure.charge(q);}
         for(var graph:graphs)if(graph.isPresent())bytes+=4L*graph.get().value().length();
         if(bytes>budget.memoryBytes())throw new LimitExceeded("Native snapshot working-memory budget exceeded");
+        return bytes;
     }
     /** Monotone committed generation; snapshots still pin their own immutable state. */
     public long revision(){check();return state.revision;}
-    @Override public Snapshot snapshot(boolean inference,QueryBudget budget) {
-        check();var current=state; validate(current.quads,current.graphs,budget);
+    @Override public synchronized Snapshot snapshot(boolean inference,QueryBudget budget) {
+        check();budget.check();var current=state;
+        if(current.bytes>budget.memoryBytes())throw new LimitExceeded("Native snapshot working-memory budget exceeded");
+        if(!inference&&cachedAsserted!=null&&cachedAsserted.revision()==current.revision)return cachedAsserted;
         var quads=!inference?current.quads:switch(inferenceProfile) {
             case RDFS -> RdfsClosure.compute(current.quads,maxQuads,budget);
             case OWL2_RL_CORE -> OwlRlClosure.compute(current.quads,maxQuads,budget);
         };
         var dataset=new MemoryRdfDataset("default",quads);budget.check();
-        return new Snapshot(dataset,List.copyOf(quads),current.graphs,current.revision);
+        var result=new Snapshot(dataset,List.copyOf(quads),current.graphs,current.revision);
+        if(!inference)cachedAsserted=result;return result;
     }
     @Override public synchronized MutationResult apply(List<RdfChange> changes,QueryBudget budget) {
         check();budget.check();changes=List.copyOf(changes);
@@ -114,7 +119,7 @@ public final class NativeRdfStore implements RdfGraphStore {
             validate(quads,graphs,budget);
         }
         if(quads.equals(old.quads)&&graphs.equals(old.graphs))return new MutationResult(existed,old.revision);
-        var next=new State(Set.copyOf(quads),Set.copyOf(graphs),Math.incrementExact(old.revision));
+        var next=new State(Set.copyOf(quads),Set.copyOf(graphs),Math.incrementExact(old.revision),validate(quads,graphs,budget));
         boolean commitStarted = false;
         if(persistence!=null)try(var tx=persistence.begin(KeyValueStore.Mode.WRITE)) {
             tx.put(new byte[]{0},new byte[]{1});
@@ -126,7 +131,7 @@ public final class NativeRdfStore implements RdfGraphStore {
             commitStarted = true; tx.commit();
         } catch(RuntimeException failure) { if(commitStarted) failed=true; throw failure; }
         else budget.check();
-        state=next;return new MutationResult(existed,next.revision);
+        state=next;cachedAsserted=null;return new MutationResult(existed,next.revision);
     }
-    @Override public synchronized void close(){if(!closed){closed=true;if(persistence!=null)persistence.close();}}
+    @Override public synchronized void close(){if(!closed){closed=true;cachedAsserted=null;if(persistence!=null)persistence.close();}}
 }

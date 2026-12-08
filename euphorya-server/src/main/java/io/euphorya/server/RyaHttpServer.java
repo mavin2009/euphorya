@@ -164,7 +164,7 @@ public final class RyaHttpServer implements AutoCloseable {
         String format = parameters.getOrDefault("format", Optional.ofNullable(exchange.getRequestHeaders().getFirst("Content-Type")).orElse("rdfxml").split(";",2)[0]);
         try { RdfDocuments.mediaType(format); }
         catch (UnsupportedOperationException unsupported) { throw new HttpFailure(415, "Unsupported RDF media type"); }
-        return RdfDocuments.parse(rdfBody(exchange), format, config.baseIri(), budget.memoryBytes(), config.maxQuads(), budget::check);
+        return RdfDocuments.parse(rdfBody(exchange), format, config.baseIri(), budget.memoryBytes(), config.maxQuads()==0?Integer.MAX_VALUE:config.maxQuads(), budget::check);
     }
     private void load(HttpExchange exchange, QueryBudget budget) throws IOException {
         method(exchange, "POST"); writable();
@@ -186,7 +186,7 @@ public final class RyaHttpServer implements AutoCloseable {
     }
     private void applyUpdate(HttpExchange exchange, String text, QueryBudget budget) throws IOException {
         writable();
-        var changes = SparqlUpdates.parse(text, config.baseIri(), budget.memoryBytes(), config.maxQuads(), budget::check);
+        var changes = SparqlUpdates.parse(text, config.baseIri(), budget.memoryBytes(), config.maxQuads()==0?Integer.MAX_VALUE:config.maxQuads(), budget::check);
         try (var session = sessions.open(budget)) { session.apply(changes); }
         send(exchange, 204, "text/plain", new byte[0]);
     }
@@ -210,7 +210,7 @@ public final class RyaHttpServer implements AutoCloseable {
                 var snapshot = session.snapshot(infer);
                 if (!snapshot.graphs().contains(target)) throw new RdfGraphStore.MissingGraph();
                 var triples = new ArrayList<Quad>();
-                for (var quad : snapshot.quads()) { budget.check(); if (quad.graph().equals(target.map(t -> (Term)t)))
+                for (var quad : snapshot.graphQuads(target,budget)) { budget.check();
                     triples.add(new Quad(Optional.empty(), quad.subject(), quad.predicate(), quad.object())); }
                 body = RdfDocuments.write(triples, media, config.maxResponseBytes(), budget::check);
             }

@@ -15,6 +15,7 @@ public abstract class LockedKeyValueStore implements KeyValueStore {
     protected interface BackendTransaction extends AutoCloseable {
         byte[] get(byte[] key);
         CloseableIterator<Entry> range(byte[] lower, byte[] upper);
+        default OptionalLong rangeCardinality(byte[] lower,byte[] upper){return OptionalLong.empty();}
         void put(byte[] key, byte[] value);
         void delete(byte[] key);
         void commit();
@@ -44,6 +45,11 @@ public abstract class LockedKeyValueStore implements KeyValueStore {
                     if (!cursors.isEmpty()) throw new IllegalStateException("Close range cursors before mutating a transaction");
                 }
                 public Optional<byte[]> get(byte[] key) { check(); return Optional.ofNullable(backend.get(Objects.requireNonNull(key))).map(byte[]::clone); }
+                public OptionalLong rangeCardinality(byte[] lower,byte[] upper){
+                    check();byte[] lo=lower.clone(),hi=upper.clone();
+                    if(Arrays.compareUnsigned(lo,hi)>0)throw new IllegalArgumentException("Inverted range");
+                    return backend.rangeCardinality(lo,hi);
+                }
                 public void put(byte[] key, byte[] value) { writable(); backend.put(Objects.requireNonNull(key).clone(), Objects.requireNonNull(value).clone()); }
                 public void delete(byte[] key) { writable(); backend.delete(Objects.requireNonNull(key).clone()); }
                 public CloseableIterator<Entry> range(byte[] lower, byte[] upper) {

@@ -55,4 +55,22 @@ class MvStoreTest {
             cursor.close();
         }
     }
+    @Test void cardinalityUsesExclusiveUnsignedBoundsAndLegacyFilesRemainReadable() {
+        for(boolean legacy: new boolean[]{false,true}) {
+            var file=directory.resolve("count-"+legacy+".mv");
+            if(legacy)try(var raw=new org.h2.mvstore.MVStore.Builder().fileName(file.toString()).open()) {
+                var map=raw.<String,byte[]>openMap("bytes-v0");map.put("80",new byte[]{9});raw.commit();
+            }
+            try(var store=new MvStoreKeyValueStore(file)) {
+                try(var tx=store.begin(WRITE)){for(int k:new int[]{1,5,128,254})tx.put(new byte[]{(byte)k},new byte[]{9});tx.commit();}
+                try(var tx=store.begin(READ)) {
+                    assertEquals(4,tx.rangeCardinality(new byte[]{0},new byte[]{(byte)255}).orElseThrow());
+                    assertEquals(2,tx.rangeCardinality(new byte[]{2},new byte[]{(byte)254}).orElseThrow());
+                    assertEquals(1,tx.rangeCardinality(new byte[]{(byte)128},new byte[]{(byte)129}).orElseThrow());
+                    assertEquals(0,tx.rangeCardinality(new byte[]{6},new byte[]{127}).orElseThrow());
+                }
+            }
+            try(var store=new MvStoreKeyValueStore(file);var tx=store.begin(READ)){assertEquals(4,tx.rangeCardinality(new byte[]{0},new byte[]{(byte)255}).orElseThrow());}
+        }
+    }
 }

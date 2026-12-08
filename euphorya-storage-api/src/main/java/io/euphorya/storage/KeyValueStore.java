@@ -18,6 +18,10 @@ public interface KeyValueStore extends AutoCloseable {
          * Close active ranges before writes; commit/close automatically releases remaining cursors.
          */
         CloseableIterator<Entry> range(byte[] lower, byte[] upper);
+        /** Exact range count from ordered-tree metadata when available; must not scan entries.
+         * Providers without subtree counts return empty so callers use conservative estimates.
+         */
+        default java.util.OptionalLong rangeCardinality(byte[] lower, byte[] upper) { return java.util.OptionalLong.empty(); }
         void put(byte[] key, byte[] value);
         void delete(byte[] key);
         /** Atomically publish all writes; a successful return includes durable sync. */

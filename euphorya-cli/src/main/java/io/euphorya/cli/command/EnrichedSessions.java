@@ -4,7 +4,7 @@ import io.euphorya.engine.EuphoryaEngine;
 import io.euphorya.federation.*;
 import io.euphorya.federation.enrichment.*;
 import io.euphorya.model.RdfChange;
-import io.euphorya.rdf.store.NativeRdfStore;
+import io.euphorya.rdf.store.NativeStores;
 import io.euphorya.server.*;
 import io.euphorya.source.*;
 import io.euphorya.storage.StorageConfig;
@@ -29,12 +29,12 @@ final class EnrichedSessions {
         var startup=new QueryBudget(config.memoryBytes(),0,Instant.now().plusSeconds(config.timeoutSeconds()),()->false);
         var path=Path.of(config.sourceFile()).toAbsolutePath().normalize();
         var discovered=TableFiles.discover(path,config.discoveryBytes(),startup);
-        var persistence=config.storePath().isBlank()?null:new MvStoreProvider().open(StorageConfig.local(Path.of(config.storePath())));
-        var store=new NativeRdfStore(persistence,config.maxQuads(),startup,config.inferenceProfile());
+        var persistence=config.storePath().isBlank()?null:new MvStoreProvider().open(new StorageConfig(Path.of(config.storePath()),config.storeCacheMiB()));
+        var store=NativeStores.open(persistence,config.maxQuads(),startup,config.inferenceProfile());
         var spec=new SourceSpec(config.sourceId(),discovered.kind(),path.toUri(),Map.of());
-        try{
+        try(var snapshot=store.snapshot(false,startup)){
             // Validate roles, output-name collisions and row identity before binding an HTTP port.
-            registration(config,spec,new EnrichedTable(discovered.table(),store.snapshot(false,startup).dataset(),plan));
+            registration(config,spec,new EnrichedTable(discovered.table(),snapshot.dataset(),plan));
         }catch(RuntimeException|Error failure){try{store.close();}catch(RuntimeException cleanup){failure.addSuppressed(cleanup);}throw failure;}
         var indexes=new ReferenceIndexes(store,Set.copyOf(plan.labels()),textLimits);
         return new RyaHttpServer.Sessions(){
@@ -42,6 +42,7 @@ final class EnrichedSessions {
                 return new RyaHttpServer.Session(){
                     final List<FederatedSession> views=new ArrayList<>();
                     final List<ReferenceIndexes.Lease> leases=new ArrayList<>();
+                    RdfGraphStore.Snapshot pinned;boolean mode;
                     public EuphoryaEngine engine(){return engine(false);}
                     public EuphoryaEngine engine(boolean inference){
                         var lease=indexes.acquire(inference,budget);leases.add(lease);var reference=lease.dataset();
@@ -49,13 +50,17 @@ final class EnrichedSessions {
                         var view=registration.open(budget);views.add(view);
                         return new EuphoryaEngine(view.rdf("default",reference),view.graph("default"));
                     }
-                    public RdfGraphStore.Snapshot snapshot(boolean inference){return store.snapshot(inference,budget);}
-                    public RdfGraphStore.MutationResult apply(List<RdfChange> changes){return store.apply(changes,budget);}
+                    public RdfGraphStore.Snapshot snapshot(boolean inference){
+                        if(pinned!=null&&mode!=inference)throw new IllegalStateException("Session already pins another inference mode");
+                        if(pinned==null){pinned=store.snapshot(inference,budget);mode=inference;}return pinned;
+                    }
+                    public RdfGraphStore.MutationResult apply(List<RdfChange> changes){if(pinned!=null){pinned.close();pinned=null;}return store.apply(changes,budget);}
                     public void close(){
                         RuntimeException failure=null;
                         for(var view:views)try{view.close();}catch(RuntimeException e){if(failure==null)failure=e;else failure.addSuppressed(e);}
                         views.clear();for(var lease:leases)try{lease.close();}catch(RuntimeException e){if(failure==null)failure=e;else failure.addSuppressed(e);}
-                        leases.clear();if(failure!=null)throw failure;
+                        leases.clear();if(pinned!=null)try{pinned.close();}catch(RuntimeException e){if(failure==null)failure=e;else failure.addSuppressed(e);}finally{pinned=null;}
+                        if(failure!=null)throw failure;
                     }
                 };
             }
