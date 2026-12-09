@@ -1,0 +1,32 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>io.euphorya</groupId><artifactId>euphorya</artifactId><version>0.1.0-SNAPSHOT</version></parent>
+  <artifactId>euphorya-cluster</artifactId>
+  <properties><ratis.version>3.3.1</ratis.version></properties>
+  <dependencies>
+    <dependency><groupId>io.euphorya</groupId><artifactId>euphorya-server</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>io.euphorya</groupId><artifactId>euphorya-rdf-store</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>io.euphorya</groupId><artifactId>euphorya-storage-mvstore</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>org.apache.ratis</groupId><artifactId>ratis-server</artifactId><version>${ratis.version}</version></dependency>
+    <dependency><groupId>org.apache.ratis</groupId><artifactId>ratis-client</artifactId><version>${ratis.version}</version></dependency>
+    <dependency><groupId>org.apache.ratis</groupId><artifactId>ratis-grpc</artifactId><version>${ratis.version}</version></dependency>
+    <dependency><groupId>org.apache.ratis</groupId><artifactId>ratis-metrics-default</artifactId><version>${ratis.version}</version></dependency>
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-simple</artifactId><version>2.0.17</version><scope>runtime</scope></dependency>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
+  </dependencies>
+  <build><plugins><plugin>
+    <groupId>org.apache.maven.plugins</groupId><artifactId>maven-shade-plugin</artifactId><version>3.6.1</version>
+    <executions><execution><phase>package</phase><goals><goal>shade</goal></goals><configuration>
+      <createDependencyReducedPom>false</createDependencyReducedPom>
+      <filters><filter><artifact>*:*</artifact><excludes><exclude>META-INF/*.SF</exclude><exclude>META-INF/*.RSA</exclude><exclude>META-INF/*.DSA</exclude><exclude>module-info.class</exclude><exclude>META-INF/versions/*/module-info.class</exclude></excludes></filter></filters>
+      <transformers>
+        <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+        <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer"><mainClass>io.euphorya.cluster.ClusterMain</mainClass></transformer>
+        <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer"><resource>META-INF/LICENSE</resource></transformer>
+        <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer"><resource>META-INF/LICENSE.txt</resource></transformer>
+        <transformer implementation="org.apache.maven.plugins.shade.resource.ApacheNoticeResourceTransformer"/>
+      </transformers>
+    </configuration></execution></executions>
+  </plugin></plugins></build>
+  <profiles><profile><id>rocksdb</id><dependencies><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-storage-rocksdb</artifactId><version>${project.version}</version><scope>runtime</scope></dependency></dependencies></profile></profiles>
+</project>

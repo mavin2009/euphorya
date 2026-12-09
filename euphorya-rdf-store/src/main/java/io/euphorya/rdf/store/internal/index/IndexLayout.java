@@ -6,6 +6,7 @@ import java.util.*;
 
 /** Version-two on-disk namespaces. Quad components are graph/subject/predicate/object IDs.
  * Zero is reserved for the default graph; all dictionary IDs are positive signed longs.
+ * Namespaces 0x70..0x7f are reserved for atomic service metadata (replicated receipts).
  */
 public final class IndexLayout {
     private IndexLayout(){}

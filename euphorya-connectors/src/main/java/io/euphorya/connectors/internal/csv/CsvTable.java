@@ -90,13 +90,13 @@ final class CsvTable implements TableSource {
                                                                    QueryBudget budget, QueryMetrics metrics) {
                 var output = Set.copyOf(columns); var bound = Map.copyOf(bindings);
                 validate(output, bound); budget.check(); unchanged();
-                var required = new HashSet<>(output); required.addAll(bound.keySet());
                 var offsets = adaptive!=null?adaptive.candidates(bound):index == null ? null : index.candidates(bound);
                 metrics.increment(TABLE_SCANS);
                 if (offsets != null) metrics.increment(SOURCE_INDEX_LOOKUPS);
                 return track(new SourceCursor<Map<String, GraphValue>>(budget, metrics) {
                     CSVParser parser; Iterator<CSVRecord> rows; int candidate;
                     CsvAdaptiveIndexes.Build building;
+                    CsvProjection projection;
                     boolean started;
                     private CSVRecord nextRecord() throws IOException {
                         if (offsets != null) {
@@ -121,14 +121,10 @@ final class CsvTable implements TableSource {
                                 if (record == null) { unchanged(); budget.check();if(building!=null)building.publish();return null; }
                                 checkRow(record); metrics.increment(TABLE_ROWS);
                                 if(building!=null)building.add(record,schema);
-                                var values = new HashMap<String, GraphValue>();
-                                for (String column : required) {
-                                    String text = record.get(column);
-                                    values.put(column, decode(text.equals("\\N") ? null : text, schema.get(column)));
-                                }
-                                metrics.add(TABLE_VALUES, required.size()); unchanged();
-                                if (!bound.entrySet().stream().allMatch(e -> e.getValue().equals(values.get(e.getKey())))) continue;
-                                values.keySet().retainAll(output); return Map.copyOf(values);
+                                if (projection == null) projection = new CsvProjection(parser.getHeaderMap(), schema, output, bound);
+                                var values = projection.decode(record);
+                                metrics.add(TABLE_VALUES, projection.width()); unchanged();
+                                if (values != null) return values;
                             }
                         } catch (IOException e) { throw new UncheckedIOException(e); }
                     }

@@ -14,7 +14,7 @@ LAYERS = {
     "engine": ["runtime", "sparql", "cypher"],
     "graph-memory": ["source-api"], "federation": ["source-api"],
     "rdf-io": ["model"], "rdf-store": ["rdf-memory", "storage-api"],
-    "server": ["engine", "rdf-io"],
+    "server": ["engine", "rdf-io"], "cluster": ["server", "rdf-store", "storage-mvstore"],
     "cli": ["text-lucene", "rdf-store", "server", "engine", "storage-mvstore", "connectors", "rdf-memory", "graph-memory", "federation"],
     "conformance": [],
     "integration-tests": ["text-lucene", "engine", "connectors", "federation", "graph-memory", "rdf-memory"],
@@ -27,10 +27,11 @@ PACKAGES = {
     "io.euphorya.graph.memory": "graph-memory", "io.euphorya.federation": "federation",
     "io.euphorya.storage.rocksdb": "storage-rocksdb", "io.euphorya.storage.mvstore": "storage-mvstore", "io.euphorya.storage": "storage-api",
     "io.euphorya.source": "source-api",
-    **{"io.euphorya." + x: x for x in ["model", "algebra", "connectors", "planner", "runtime", "sparql", "cypher", "engine", "server", "cli"]},
+    **{"io.euphorya." + x: x for x in ["model", "algebra", "connectors", "planner", "runtime", "sparql", "cypher", "engine", "server", "cli", "cluster"]},
 }
 TEST_DEPS = {"rdf-store": {"storage-mvstore"},"server": {"rdf-memory"},"engine": {"rdf-memory", "graph-memory"}, "integration-tests": {"storage-mvstore", "storage-rocksdb", "connectors-parquet"}, "conformance": {"engine", "rdf-memory", "graph-memory"}}
 EXTERNAL = {"text-lucene": {"org.apache.lucene:lucene-core"},"rdf-io": {"org.eclipse.rdf4j:rdf4j-rio-" + name for name in ("ntriples", "nquads", "turtle", "trig", "rdfxml")},"connectors-parquet": {"org.apache.parquet:parquet-hadoop", "org.apache.hadoop:hadoop-common", "org.apache.hadoop:hadoop-mapreduce-client-core"},"storage-rocksdb": {"org.rocksdb:rocksdbjni"},"connectors": {"org.apache.commons:commons-csv"},"storage-mvstore": {"com.h2database:h2-mvstore"}, "sparql": {"org.eclipse.rdf4j:rdf4j-queryparser-sparql"}, "cypher": {"org.antlr:antlr4-runtime"}}
+EXTERNAL["cluster"] = {"org.apache.ratis:" + name for name in ("ratis-server", "ratis-client", "ratis-grpc", "ratis-metrics-default")} | {"org.slf4j:slf4j-simple"}
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 
 
@@ -91,6 +92,8 @@ for module, allowed in LAYERS.items():
                 errors.append(f"{java}: reference engine must remain test-only")
             if imported.startswith("org.rocksdb.") and module != "storage-rocksdb":
                 errors.append(f"{java}: RocksDB JNI leaked out of its adapter")
+            if imported.startswith("org.apache.ratis.") and module != "cluster":
+                errors.append(f"{java}: Consensus library leaked out of its cluster adapter")
             if imported.startswith("org.h2.") and module != "storage-mvstore":
                 errors.append(f"{java}: H2 leaked out of its adapter")
             if imported.startswith("org.eclipse.rdf4j.") and module not in ("sparql", "rdf-io"):

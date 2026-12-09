@@ -1,0 +1,66 @@
+groups:
+  - name: euphorya
+    rules:
+      - alert: EuphoryaQuorumReadUnavailable
+        expr: sum by (database) (probe_success{job="euphorya-readiness"}) < 2
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: Fewer than two database members can obtain fresh read fences
+          description: This can indicate a peer-network partition even while all metrics endpoints are alive.
+      - alert: EuphoryaMemberNotReady
+        expr: probe_success{job="euphorya-readiness"} == 0
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: Database member failed its quorum readiness probe
+      - alert: EuphoryaQuorumAtRisk
+        expr: sum by (database) (up{job="euphorya"}) < 2
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: Fewer than two database members are reachable
+          description: Check independent readiness probes and member/service logs; never promote an arbitrary minority.
+      - alert: EuphoryaMemberQuarantined
+        expr: euphorya_cluster_healthy == 0
+        for: 15s
+        labels: {severity: critical}
+        annotations:
+          summary: Member materialization is unavailable
+          description: Preserve the member files and correlate apply/log failures before recovery.
+      - alert: EuphoryaApplyFailures
+        expr: increase(euphorya_cluster_apply_failures_total[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: A member failed to apply committed state
+      - alert: EuphoryaCheckpointFailures
+        expr: increase(euphorya_cluster_snapshot_failures_total[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: Checkpoint failed; recovery/log retention can grow
+      - alert: EuphoryaApplyLag
+        expr: euphorya_cluster_apply_lag > 100
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Member application is falling behind committed state
+      - alert: EuphoryaDiskReserve
+        # Tune relative to cluster.minimum-free-bytes and checkpoint size.
+        expr: euphorya_cluster_disk_free_bytes < 536870912
+        for: 15s
+        labels: {severity: critical}
+        annotations:
+          summary: Database disk has less than 512 MiB usable space
+      - alert: EuphoryaUncertainMutations
+        expr: rate(euphorya_cluster_unknown_outcomes_total[5m]) > 0.05
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Sustained uncertain mutation outcomes
+          description: Clients must resolve or retry their original idempotency keys.
+      - alert: EuphoryaFenceLatency
+        expr: histogram_quantile(0.95, sum by (instance, database, le) (rate(euphorya_cluster_phase_seconds_bucket{phase="read_fence"}[5m]))) > 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Read quorum fences exceed one second at p95

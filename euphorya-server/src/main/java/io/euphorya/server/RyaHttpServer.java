@@ -28,10 +28,17 @@ public final class RyaHttpServer implements AutoCloseable {
         }
         default RdfGraphStore.Snapshot snapshot(boolean inference) { throw new UnsupportedOperationException("Graph access unavailable"); }
         default RdfGraphStore.MutationResult apply(List<RdfChange> changes) { throw new UnsupportedOperationException("Read-only source"); }
+        default RdfGraphStore.MutationResult apply(List<RdfChange> changes, String requestId) { return apply(changes); }
+        default Map<String,String> responseHeaders() { return Map.of(); }
         @Override void close();
     }
     @FunctionalInterface public interface Sessions extends AutoCloseable {
         Session open(QueryBudget budget);
+        /** Control routes also enforce authentication; called before query admission. */
+        default boolean control(HttpExchange exchange) throws IOException { return false; }
+        default boolean tryAdmit() { return true; }
+        default void releaseAdmission() {}
+        default void observe(String method, String path, int status, long elapsedNanos) {}
         @Override default void close() {}
     }
     private final ServerConfiguration config;
@@ -58,12 +65,19 @@ public final class RyaHttpServer implements AutoCloseable {
         HttpFailure(int status, String message) { super(message); this.status = status; }
     }
     private void handle(HttpExchange exchange) throws IOException {
-        boolean admitted = false;
+        long started = System.nanoTime();
+        String suppliedId=exchange.getRequestHeaders().getFirst("X-Request-Id");
+        String requestId=suppliedId!=null&&suppliedId.matches("[A-Za-z0-9_-]{1,96}")?suppliedId:UUID.randomUUID().toString();
+        exchange.getResponseHeaders().set("X-Request-Id",requestId);
+        boolean admitted = false, sourceAdmitted = false;
         var cancelled = new AtomicBoolean(); ScheduledFuture<?> deadline = null;
         try {
+            deadline = deadlines.schedule(() -> { cancelled.set(true); exchange.close(); }, config.timeoutSeconds(), TimeUnit.SECONDS);
+            if (sessions.control(exchange)) return;
             if (!permits.tryAcquire()) throw new HttpFailure(503, "Query capacity exhausted");
             admitted = true;
-            deadline = deadlines.schedule(() -> { cancelled.set(true); exchange.close(); }, config.timeoutSeconds(), TimeUnit.SECONDS);
+            if (!sessions.tryAdmit()) throw new HttpFailure(503, "Query memory admission exhausted");
+            sourceAdmitted = true;
             var budget = new QueryBudget(config.memoryBytes(), 0, Instant.now().plusSeconds(config.timeoutSeconds()), cancelled::get);
             String path = exchange.getRequestURI().getRawPath();
             if (path.equals(config.formEndpoint())) {
@@ -116,10 +130,12 @@ public final class RyaHttpServer implements AutoCloseable {
                 if (config.displayQueryPlan()) System.getLogger(RyaHttpServer.class.getName()).log(System.Logger.Level.INFO, Explain.text(prepared.plan().root()));
                 body = SparqlResults.write(prepared, budget, format.json(), config.maxResponseBytes());
                 }
+                session.responseHeaders().forEach((key,value) -> exchange.getResponseHeaders().set(key,value));
             }
             budget.check();
             send(exchange, 200, format.media(), body);
         } catch (HttpFailure failure) { error(exchange, failure.status, failure.getMessage()); }
+        catch (ServiceFailure failure) { error(exchange, failure.status(), failure.getMessage()); }
         catch (RdfGraphStore.InconsistentOntology failure) { error(exchange, 422, "Ontology is inconsistent under the configured inference profile"); }
         catch (RdfGraphStore.GraphAlreadyExists failure) { error(exchange, 409, "Graph already exists"); }
         catch (RdfGraphStore.MissingGraph failure) { error(exchange, 404, "Graph does not exist"); }
@@ -129,10 +145,35 @@ public final class RyaHttpServer implements AutoCloseable {
         catch (SparqlResults.LimitExceeded failure) { error(exchange, 507, "Result exceeds configured response limit; add LIMIT"); }
         catch (UnsupportedOperationException failure) { error(exchange, 501, "Query requires an unsupported feature"); }
         catch (IllegalArgumentException failure) { error(exchange, 400, "Invalid query or request"); }
-        catch (RuntimeException failure) { error(exchange, cancelled.get() ? 504 : 500, "Query could not be completed"); }
+        catch (RuntimeException failure) {
+            var diagnostic=new StringBuilder("request_failed id=").append(requestId);
+            Throwable cause=failure;
+            for(int depth=0;cause!=null&&depth<5;depth++,cause=cause.getCause()){
+                diagnostic.append(" type=").append(cause.getClass().getName()).append(" frames=")
+                    .append(Arrays.toString(Arrays.copyOf(cause.getStackTrace(),Math.min(8,cause.getStackTrace().length))));
+            }
+            System.getLogger(RyaHttpServer.class.getName()).log(System.Logger.Level.ERROR,diagnostic.toString());
+            error(exchange, cancelled.get() ? 504 : 500, "Query could not be completed");
+        }
         finally {
-            if (deadline != null) deadline.cancel(false);
-            if (admitted) permits.release(); exchange.close();
+            try { sessions.observe(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange.getResponseCode(), System.nanoTime()-started); }
+            finally {
+                if (deadline != null) deadline.cancel(false);
+                if (sourceAdmitted) sessions.releaseAdmission();
+                if (admitted) permits.release(); exchange.close();
+            }
+        }
+    }
+    private RdfGraphStore.MutationResult mutate(HttpExchange exchange, QueryBudget budget, List<RdfChange> changes) {
+        var ids = exchange.getRequestHeaders().get("Idempotency-Key");
+        if (ids != null && ids.size() != 1) throw new HttpFailure(400, "One Idempotency-Key required");
+        String id = ids == null ? UUID.randomUUID().toString() : ids.getFirst();
+        if (!id.matches("[A-Za-z0-9_-]{1,96}")) throw new HttpFailure(400, "Invalid Idempotency-Key");
+        exchange.getResponseHeaders().set("Idempotency-Key", id);
+        try (var session = sessions.open(budget)) {
+            var result = session.apply(changes, id);
+            session.responseHeaders().forEach((key,value) -> exchange.getResponseHeaders().set(key,value));
+            return result;
         }
     }
     private void writable() {
@@ -173,7 +214,7 @@ public final class RyaHttpServer implements AutoCloseable {
         var quads = document(exchange, parameters, budget);
         var change = parameters.containsKey("graph") ? new RdfChange(RdfChange.Kind.MERGE_GRAPH,
                 Optional.of(new Term.Iri(parameters.get("graph"))), quads) : RdfChange.add(quads);
-        try (var session = sessions.open(budget)) { session.apply(List.of(change)); }
+        mutate(exchange, budget, List.of(change));
         send(exchange, 204, "text/plain", new byte[0]);
     }
     private void update(HttpExchange exchange, QueryBudget budget) throws IOException {
@@ -187,7 +228,7 @@ public final class RyaHttpServer implements AutoCloseable {
     private void applyUpdate(HttpExchange exchange, String text, QueryBudget budget) throws IOException {
         writable();
         var changes = SparqlUpdates.parse(text, config.baseIri(), budget.memoryBytes(), config.maxQuads()==0?Integer.MAX_VALUE:config.maxQuads(), budget::check);
-        try (var session = sessions.open(budget)) { session.apply(changes); }
+        mutate(exchange, budget, changes);
         send(exchange, 204, "text/plain", new byte[0]);
     }
     private void graph(HttpExchange exchange, QueryBudget budget) throws IOException {
@@ -221,7 +262,7 @@ public final class RyaHttpServer implements AutoCloseable {
         var kind = switch (verb) { case "POST" -> RdfChange.Kind.MERGE_GRAPH; case "PUT" -> RdfChange.Kind.REPLACE_GRAPH; default -> RdfChange.Kind.DROP_GRAPH; };
         var quads = verb.equals("DELETE") ? List.<Quad>of() : document(exchange, parameters, budget);
         RdfGraphStore.MutationResult result;
-        try (var session = sessions.open(budget)) { result = session.apply(List.of(new RdfChange(kind, target, quads))); }
+        result = mutate(exchange, budget, List.of(new RdfChange(kind, target, quads)));
         send(exchange, !verb.equals("DELETE") && !result.graphExisted() ? 201 : 204, "text/plain", new byte[0]);
     }
     private record Format(boolean json, String media) {}

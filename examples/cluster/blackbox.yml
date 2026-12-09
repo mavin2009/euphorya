@@ -1,0 +1,12 @@
+modules:
+  euphorya_ready:
+    prober: http
+    timeout: 8s
+    http:
+      method: GET
+      valid_status_codes: [200]
+      authorization:
+        type: Bearer
+        credentials_file: /etc/blackbox/euphorya.token
+      tls_config:
+        ca_file: /etc/blackbox/euphorya-http-ca.crt

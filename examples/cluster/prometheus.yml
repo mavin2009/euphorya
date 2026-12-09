@@ -1,0 +1,43 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+rule_files:
+  - euphorya-rules.yml
+scrape_configs:
+  - job_name: euphorya
+    scheme: https
+    metrics_path: /_cluster/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/euphorya.token
+    tls_config:
+      ca_file: /etc/prometheus/euphorya-http-ca.crt
+    # Targets are authenticated TLS proxies to the nodes' loopback HTTP ports.
+    # Set this label to the deployed database UUID.
+    static_configs:
+      - targets: ['db-a.internal:9443']
+        labels: {database: replace-with-database-uuid, node: n0}
+      - targets: ['db-b.internal:9443']
+        labels: {database: replace-with-database-uuid, node: n1}
+      - targets: ['db-c.internal:9443']
+        labels: {database: replace-with-database-uuid, node: n2}
+  # A metrics scrape proves liveness; this independent probe verifies quorum readiness.
+  - job_name: euphorya-readiness
+    scrape_timeout: 10s
+    metrics_path: /probe
+    params:
+      module: [euphorya_ready]
+    static_configs:
+      - targets: ['https://db-a.internal:9443/_cluster/ready']
+        labels: {database: replace-with-database-uuid, node: n0}
+      - targets: ['https://db-b.internal:9443/_cluster/ready']
+        labels: {database: replace-with-database-uuid, node: n1}
+      - targets: ['https://db-c.internal:9443/_cluster/ready']
+        labels: {database: replace-with-database-uuid, node: n2}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
