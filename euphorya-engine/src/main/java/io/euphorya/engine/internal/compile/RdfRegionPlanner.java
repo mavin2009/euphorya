@@ -51,7 +51,7 @@ final class RdfRegionPlanner {
             reasons.add("BGP search preserved around VALUES");return result;
         }
         return switch (plan) {
-            case LogicalPlan.Order o -> new PhysicalPlan.Modify(region(o.input(),null),new io.euphorya.algebra.SolutionModifier.Order(o.keys(),Long.MAX_VALUE));
+            case LogicalPlan.Order o -> ordered(o);
             case LogicalPlan.Project p -> new PhysicalPlan.Modify(region(p.input(),null),new io.euphorya.algebra.SolutionModifier.Project(p.variables()));
             case LogicalPlan.Distinct d -> new PhysicalPlan.Modify(region(d.input(),null),new io.euphorya.algebra.SolutionModifier.Distinct());
             case LogicalPlan.Slice s -> new PhysicalPlan.Modify(limitOrder(region(s.input(),null),s.offset(),s.limit()),new io.euphorya.algebra.SolutionModifier.Slice(s.offset(),s.limit()));
@@ -68,6 +68,24 @@ final class RdfRegionPlanner {
             case LogicalPlan.Join j -> innerJoin(region(j.left(),null),region(j.right(),null));
             default -> throw new UnsupportedOperationException("Unsupported RDF region: " + plan.getClass().getSimpleName());
         };
+    }
+    private PhysicalPlan ordered(LogicalPlan.Order order) {
+        LogicalPlan input=order.input();var filters=new ArrayList<io.euphorya.algebra.RdfExpression>();
+        while(input instanceof LogicalPlan.Filter f){filters.add(f.condition());input=f.input();}
+        if(isBgp(input)) {
+            var matches=new ArrayList<LogicalPlan.Match>();collect(input,matches);
+            if(matches.size()==1) {
+                var source=dataset.orderedSource(matches.getFirst(),order.keys(),filters);
+                if(source.isPresent()) {
+                    var scan=source.get();String id="ordered-"+sources.size();sources.put(id,scan);
+                    var stats=scan.statistics();var path=new Relation.AccessPath("ordered-posting-scan",stats.estimatedRows(),scan.scanCost(),128L+192L*scan.variables().size(),stats.distinct());
+                    PhysicalPlan result=new PhysicalPlan.Scan(new Relation(id,scan.variables(),List.of(path)),path);
+                    for(var filter:filters)result=new PhysicalPlan.Filter(result,filter);
+                    reasons.add("persisted ordering; residual filters preserved; downstream slice may stop scan");return result;
+                }
+            }
+        }
+        return new PhysicalPlan.Modify(region(order.input(),null),new io.euphorya.algebra.SolutionModifier.Order(order.keys(),Long.MAX_VALUE));
     }
     private static boolean matchValuesIsland(LogicalPlan plan){
         return switch(plan){

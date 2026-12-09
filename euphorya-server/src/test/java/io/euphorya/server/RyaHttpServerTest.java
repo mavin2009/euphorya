@@ -147,7 +147,10 @@ class RyaHttpServerTest {
             var uri = URI.create("http://127.0.0.1:" + server.address().getPort() + "/web.rya/queryrdf");
             var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5)).header("Content-Type", "application/sparql-query")
                     .POST(HttpRequest.BodyPublishers.ofString(QUERY)).build();
-            assertThrows(java.io.IOException.class, () -> client.send(request, HttpResponse.BodyHandlers.ofString()));
+            // Cancellation may send its explicit 504 just before the deadline task closes the
+            // socket. Both outcomes terminate the request; a successful response is never valid.
+            try { assertEquals(504,client.send(request,HttpResponse.BodyHandlers.ofString()).statusCode()); }
+            catch(java.io.IOException closedExchange) { /* Deadline closed the transport first. */ }
             assertTrue(closed.await(5, TimeUnit.SECONDS));
         }
     }

@@ -29,9 +29,9 @@ public final class IndexedRdfStore implements RdfGraphStore {
             if(format.isEmpty()){
                 // Do not silently reinterpret a nonempty key/value database as RDF.
                 try(var entries=tx.range(new byte[0],new byte[]{(byte)255})){if(entries.hasNext())throw new IllegalStateException("Nonempty unversioned RDF store");}
-                tx.put(FORMAT,new byte[]{2});tx.put(META,new Metadata(0,0,1,1).encode());tx.put(key(GRAPH,0),new byte[0]);
+                tx.put(FORMAT,new byte[]{4});tx.put(META,new Metadata(0,0,1,1).encode());tx.put(key(GRAPH,0),new byte[0]);
                 tx.put(IDENTITY,UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8));
-            }else if(!Arrays.equals(format.get(),new byte[]{2}))throw new IllegalStateException("Unsupported indexed RDF format");
+            }else if(!Arrays.equals(format.get(),new byte[]{2})&&!Arrays.equals(format.get(),new byte[]{3})&&!Arrays.equals(format.get(),new byte[]{4}))throw new IllegalStateException("Unsupported indexed RDF format");
             var metadata=Metadata.read(tx);
             if(maxQuads>0&&metadata.quads>maxQuads)throw new LimitExceeded("Stored RDF exceeds configured quad quota");
             var count=tx.rangeCardinality(new byte[]{index(0)},new byte[]{index(1)});

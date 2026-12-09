@@ -10,6 +10,9 @@ import java.util.Optional;
 public interface KeyValueStore extends AutoCloseable {
     enum Mode { READ, WRITE }
     Transaction begin(Mode mode);
+    default java.util.Map<String,Long> diagnostics(){return java.util.Map.of();}
+    record MaintenanceStats(long steps,long deferred,long failures,boolean pending) {}
+    default MaintenanceStats maintenanceStats(){return new MaintenanceStats(0,0,0,false);}
     @Override void close();
 
     interface Transaction extends AutoCloseable {

@@ -28,4 +28,5 @@
       <scope>test</scope>
     </dependency>
   </dependencies>
+  <profiles><profile><id>rocksdb</id><dependencies><dependency><groupId>io.euphorya</groupId><artifactId>euphorya-storage-rocksdb</artifactId><version>${project.version}</version><scope>runtime</scope></dependency></dependencies></profile></profiles>
 </project>

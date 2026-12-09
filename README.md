@@ -141,7 +141,11 @@ inference.profile=rdfs
 # Zero disables the quad-count quota; request/query budgets still apply.
 store.max-quads=0
 store.cache-mib=64
-# Empty means ephemeral memory; use a dedicated MVStore file for persistence.
+store.backend=mvstore
+store.compaction.enabled=true
+store.compaction.idle-ms=5000
+store.compaction.slice-ms=25
+# Empty means ephemeral memory; otherwise use an MVStore file or RocksDB directory.
 store.path=
 query.timeout-seconds=120
 query.memory-bytes=67108864
@@ -164,9 +168,36 @@ Precedence is defaults, classpath `environment.properties`, deployment file, env
 
 The `server.*`, `query.*`, `source.*`, `store.*`, and `inference.*` settings are Euphorya controls; Rya's port was a servlet-container setting. The legacy `rya.displayqueryplan` key logs physical plans. Accumulo/MongoDB settings (`instance.*`, `mongo.*`, `sc.*`, `rya.tableprefix`, etc.) fail startup with a migration diagnostic rather than being ignored or assigned misleading meanings. Backend passwords are never echoed. Remove those settings and configure an Euphorya source or embed `RyaHttpServer` with a request-scoped `Sessions` factory.
 
-With no `source.file`, the CLI serves a mutable native RDF store: ephemeral by default, or durable through MVStore when `store.path` is set. Its versioned quad codec preserves scoped blank nodes, literal types/languages and empty named graphs. A write publishes an immutable state only after a successful storage commit; an uncertain commit outcome requires closing and reopening the store before further use. `store.writes-enabled=false` returns `403` for mutations. Combining `source.file` with `store.path` requires `source.enrichment-file`, described below. Without enrichment, external-source sessions reject native write, graph-store and inference operations with `501`; no implicit ingestion occurs. With enrichment, these operations address only the native reference store. External files always remain read-only. File discovery happens at startup; restart after changing a discovered file.
+With no `source.file`, the CLI serves a mutable native RDF store: ephemeral by default, or durable through the selected backend when `store.path` is set (MVStore by default). Its versioned quad codec preserves scoped blank nodes, literal types/languages and empty named graphs. A write publishes an immutable state only after a successful storage commit; an uncertain commit outcome requires closing and reopening the store before further use. `store.writes-enabled=false` returns `403` for mutations. Combining `source.file` with `store.path` requires `source.enrichment-file`, described below. Without enrichment, external-source sessions reject native write, graph-store and inference operations with `501`; no implicit ingestion occurs. With enrichment, these operations address only the native reference store. External files always remain read-only. File discovery happens at startup; restart after changing a discovered file.
 
-New persistent native stores use dictionary-encoded terms and six ordered disk indexes (GSPO, GPOS, GOSP, SPOG, POSG and OSPG). Opening a query pins a read transaction without hydrating assertions or rebuilding indexes. Prefix cardinalities come from MVStore tree metadata; bounded HyperLogLog sketches estimate distinct terms for planning. Atomic mutations update indexes, counts and sketches together. `store.max-quads=0` (default) removes the count quota; capacity depends on disk and configured operation budgets. `store.cache-mib` controls the MVStore page-cache target, separately from query working memory and JVM heap. Dictionary caches and mutation batches are bounded. Bulk loading should use bounded atomic requests; a single enormous graph mutation can still require substantial storage-engine working memory.
+New persistent native stores use dictionary-encoded terms and six ordered disk indexes (GSPO, GPOS, GOSP, SPOG, POSG and OSPG). Opening a query pins a read transaction without hydrating assertions or rebuilding indexes. Prefix cardinalities come from MVStore tree metadata; bounded HyperLogLog sketches estimate distinct terms for planning. Atomic mutations update indexes, counts and sketches together. `store.max-quads=0` (default) removes the count quota; capacity depends on disk and configured operation budgets. `store.cache-mib` controls the MVStore page-cache or RocksDB block-cache target, separately from query working memory and JVM heap. Dictionary caches and mutation batches are bounded. Bulk loading should use bounded atomic requests; a single enormous graph mutation can still require substantial storage-engine working memory.
+
+Format-three and newer stores additionally maintain a lexical resource SPO index. A single-pattern query with an `isIRI(?object)` conjunct and ascending subject/predicate/object ordering (or an ordering prefix) can stream ordered postings and stop at `OFFSET + LIMIT`. Residual filters still run before the slice. The encoding preserves RDF resource ordering, including blank-node scopes and Unicode IRIs. Descending order, literal ordering, graph variables, joins and other expression keys retain the general scan/sort path. Existing format-two stores remain readable and writable without an implicit index build; their ordered queries use that fallback.
+
+New format-four stores also carry exact RDF row payloads in the GSPO and GPOS indexes. Full-graph and graph/predicate scans decode sequential values without random dictionary reads; the other four permutations stay compact. Payloads are updated atomically with index membership, including graph copy/move. This trades additional compressed disk space and write work for scan throughput. Format-two and format-three stores retain their existing layout and dictionary-backed scans; opening never silently rebuilds or migrates data.
+
+Scan execution also prepares repeated-variable checks once, avoiding a temporary identifier map per row. Common absolute ASCII IRIs use an allocation-free validation path; escaped, Unicode, port-bearing, IPv6 and opaque forms retain the JDK parser. Validation preserves exact term identity and is differentially tested against `java.net.URI`, including malformed inputs.
+
+RocksDB supports persistent native RDF ingestion, SPARQL queries, updates, restart recovery and idle compaction. Select `store.backend=rocksdb` with a dedicated directory to use the optional native adapter. Build and generate the CLI classpath with `-Procksdb` on both Maven commands; provider discovery fails explicitly when the selected adapter is absent. RocksDB uses atomic indexed write batches with synchronous WAL commits, LZ4 compression, partitioned Bloom filters and a two-level index, a bounded block-cache target, and a 64 MiB/s native flush/compaction write-rate limit. This adds a JNI dependency; MVStore remains the default Java backend.
+
+Build and run the RocksDB-backed HTTP server:
+
+```bash
+mvn -B -Procksdb -pl euphorya-cli -am install -DskipTests
+mvn -B -Procksdb -pl euphorya-cli dependency:build-classpath \
+  -Dmdep.outputFile=target/classpath.txt
+
+java --enable-native-access=ALL-UNNAMED \
+  -cp "euphorya-cli/target/classes:$(cat euphorya-cli/target/classpath.txt)" \
+  io.euphorya.cli.Main serve \
+  --store.backend=rocksdb --store.path=/path/to/euphorya-rocksdb \
+  --store.cache-mib=256
+```
+
+Use a separate location for each backend; MVStore files and RocksDB directories are not interchangeable. Run `mvn -B -Procksdb -pl euphorya-cli -am verify` to exercise the CLI and storage tests with the RocksDB provider enabled.
+
+
+A per-store daemon performs lazy maintenance after the configured idle interval. It never starts while a transaction is pinned or foreground work is queued. New jobs request cancellation of an active cooperative step. MVStore performs incremental file compaction using the slice target; RocksDB supplements its native level compaction with cancellable tombstone-range maintenance. Its worker holds a shared lifecycle lease: arriving readers may proceed while cancellation is pending; writers and shutdown still wait for the step to release that lease. This uses the [concurrent RocksDB database contract](https://github.com/facebook/rocksdb/wiki/Basic-Operations#concurrency), with separate transaction and iterator objects for each reader. A native range can finish while idle and is cancelled by foreground admission or shutdown, rather than repeatedly discarding output at a short timer boundary. `slice-ms` is a cooperative target, **not a hard foreground-latency guarantee**: MVStore cannot interrupt an in-progress compaction call, and native RocksDB compaction still shares CPU/I/O with reads. Disabling the Euphorya worker does not disable RocksDB's essential native flush/level compaction. The storage API exposes maintenance counters and backend diagnostics. Worker failure makes the handle fail closed until reopen. Large read transactions can defer idle maintenance indefinitely.
 
 Readers share access, while writes wait for pinned readers to close; this is a single-writer local store, not distributed storage or concurrent-write MVCC. Existing version-one files retain the legacy memory-resident implementation without an implicit migration. Ephemeral stores also remain memory-resident and reuse their asserted index until a mutation. Inference and reference-index construction still require explicitly budgeted materialization; disabling the count quota does not make these operations unbounded. Deleted dictionary terms remain on disk; compaction of unreachable terms is future work. Distinct-count sketches retain historical values after deletion until their scope empties, affecting estimates but never query membership.
 
@@ -290,7 +321,7 @@ The index layers serve different jobs:
 | JDBC reads | SQL pushdown and the external database's indexes |
 | Ordered native storage | MVStore; optional RocksDB key/value adapter |
 
-RocksDB does **not** currently persist the lake indexes, and Lucene does **not** index every lake column. Native server persistence uses MVStore. Derived enrichment columns currently use residual filtering over source rows.
+RocksDB does **not** currently persist the lake indexes, and Lucene does **not** index every lake column. Native server persistence defaults to MVStore and can select RocksDB. Derived enrichment columns currently use residual filtering over source rows.
 
 The HTTP enrichment adapter builds a **Lucene disk index** for configured label predicates on first query access to a committed reference generation. Posting keys include graph, predicate, language and normalized text; candidates are rechecked after lookup. Readers are shared across requests, and active requests lease their old generation across writes. A new generation is published only after a complete build; retired indexes are removed when their last lease closes. This also reuses the native reference snapshot and its graph indexes between enrichment requests. Index construction is source-opening work, not hidden query planning work.
 
@@ -554,39 +585,6 @@ On the external 1,000-row, 297-column contracts sample, all **28 executions** ag
 `target/federation-exercise/report.json` records source/reference/workload fingerprints and assertions, including a selective-query read ceiling. These are correctness and source-work regressions, not throughput measurements; first access still pays discovery/index construction, and derived columns still lack persistent reverse indexes.
 
 This is partial compatibility evidence. Full standards conformance, independent certification, production latency distributions, and distributed-scale performance remain release goals. Run verification locally when needed with `bash scripts/verify-certification.sh`; no GitHub Actions workflow runs automatically.
-
-## EC2 Wikidata capacity benchmark
-
-An unmodified-server test of commit `3149859` on December 8, 2026 used an AWS `r7i.2xlarge` (8 vCPU, 64 GiB RAM), a 40 GiB JVM heap and MVStore persistence. A **2 GiB uncompressed truthy-RDF prefix** was downloaded directly on EC2. The server accepted **1,000,000 input records / 999,376 distinct triples (111.1 MiB of input)**, then rejected the next atomic batch with HTTP 507 at its configured one-million-quad ceiling. **The requested 2 GiB ingestion did not complete.** Successful request throughput was about 19,326 input records/s; end-to-end time including the rejected batch was 52.6 seconds.
-
-Repeated HTTP query medians were 4.33–4.85 seconds for the initial eight bounded query shapes. A full scan/filter/top-k measured 5.70 seconds, and a separately derived direct-property join measured 4.52 seconds. All ten shapes had six successful repetitions. A separate read-only diagnostic recovered the store, built one indexed snapshot in **4.70 seconds**, and reused prepared plans: subject lookup measured **0.14 ms**, the broader join **6.74 ms**, and full scan/filter/top-k **1.18 seconds**. These prepared-execution times exclude recovery, snapshot construction, preparation and HTTP handling; they are diagnostic measurements, not improved server latency. That baseline request path rebuilt snapshot indexes.
-
-The benchmark uses a contiguous, incomplete dump prefix and sequential requests, not representative random sampling or a throughput/concurrency certification. This baseline motivated the persistent-index architecture described above. All temporary AWS resources were removed, and only metrics, query definitions and machine metadata were returned to the development workspace.
-
-The subsequent **disk-indexed working-tree build** completed the same 2,147,483,672-byte prefix on a fresh `r7i.2xlarge`, using encrypted 160 GiB gp3 storage, a 512 MiB MVStore cache target and `store.max-quads=0`. It accepted **17,905,075 input records / 17,880,991 distinct triples** in **715.5 seconds** end to end, with no rejected batches. Acknowledged durable-request throughput was **25,766 records/s** (2.95 MiB/s); end-to-end throughput includes client batching overhead. Ingestion peak RSS was 9.8 GiB despite a 40 GiB heap ceiling.
-
-| HTTP workload | Repeated median |
-| --- | ---: |
-| Subject lookup | 2.32 ms |
-| Predicate/object lookup | 1.57 ms |
-| Bounded scan, 100 rows | 3.50 ms |
-| Anchored two-hop join | 2.08 ms |
-| Unanchored two-hop/top-k | 10.88 ms |
-| VALUES / UNION / MINUS / DISTINCT | 900.56 ms |
-| Full scan / filter / top-k | 39.24 s |
-
-All ten HTTP shapes passed six repetitions with stable, nonempty result bags. A separate JVM restart with a **4 GiB heap** ran a direct Wikidata relationship query whose ordered top 100 matched an independent source-record oracle over **46,461 joined paths**, on all six executions: median **313 ms**, peak RSS **788 MiB**. A second 4 GiB prepared-execution diagnostic completed 61 executions with balanced cursor/memory-account lifetimes, including the full 17,880,991-row scan, and peaked at **2.22 GiB RSS**. Store reopen took 161 ms and snapshot creation 5.3 ms; these are restart measurements with warm OS caches, not cold-device timings.
-
-**Outstanding storage cost:** the MVStore file reached **59.1 GiB** with only **8% live-page utilization** after shutdown/reopen. Online compaction and write amplification remain significant work; removing the quad ceiling does not establish production storage efficiency. This benchmark demonstrates local capacity and selected SPARQL behavior, not distributed scalability, full SPARQL conformance or representative production latency. The two runs use different ingested sizes, so their timings are not a controlled equal-dataset speedup comparison. Metrics and source fingerprints are retained locally under `target/aws-wikidata-indexed/`; no Wikidata payload was copied back.
-
-`scripts/benchmarks/aws_wikidata.py` provides an opt-in HTTP harness. Run it **on EC2** after building the CLI and its `target/classpath.txt`, with `/opt/jdk` pointing to JDK 25:
-
-```bash
-python3 scripts/benchmarks/aws_wikidata.py \
-  --repo /path/to/euphorya --work /path/to/empty-benchmark-directory
-```
-
-It verifies EC2 instance metadata before downloading, requires an empty work directory, records the subset SHA-256 and source headers, reports acknowledged bytes separately from downloaded bytes, and preserves ingestion failures in its JSON report. The default target is 2 GiB of uncompressed N-Triples, with six repetitions per query. Provisioning, an instance lifetime limit and resource cleanup must be managed separately; the harness itself does not create or terminate AWS resources.
 
 ## Provenance and third-party notices
 

@@ -10,7 +10,7 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
         String loadPath, int timeoutSeconds, long memoryBytes, int maxRequestBytes, int maxResponseBytes,
         int maxConcurrentQueries, boolean displayQueryPlan, String baseIri, String sourceFile,
         String sourceId, String sourceRelation, long discoveryBytes, String graphPath, String updatePath,
-        boolean writesEnabled, boolean inferenceEnabled, String storePath, int maxQuads, io.euphorya.source.InferenceProfile inferenceProfile, String enrichmentFile, List<String> sourceKeyColumns, int storeCacheMiB) {
+        boolean writesEnabled, boolean inferenceEnabled, String storePath, int maxQuads, io.euphorya.source.InferenceProfile inferenceProfile, String enrichmentFile, List<String> sourceKeyColumns, int storeCacheMiB, String storeBackend, boolean compactionEnabled, int compactionIdleMillis, int compactionSliceMillis) {
     public ServerConfiguration(String host, int port, String contextPath, String queryPath, String formPath,
         String loadPath, int timeoutSeconds, long memoryBytes, int maxRequestBytes, int maxResponseBytes,
         int maxConcurrentQueries, boolean displayQueryPlan, String baseIri, String sourceFile,
@@ -45,11 +45,20 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
                 maxConcurrentQueries,displayQueryPlan,baseIri,sourceFile,sourceId,sourceRelation,discoveryBytes,graphPath,updatePath,
                 writesEnabled,inferenceEnabled,storePath,maxQuads,inferenceProfile,enrichmentFile,sourceKeyColumns,64);
     }
+    public ServerConfiguration(String host,int port,String contextPath,String queryPath,String formPath,
+        String loadPath,int timeoutSeconds,long memoryBytes,int maxRequestBytes,int maxResponseBytes,
+        int maxConcurrentQueries,boolean displayQueryPlan,String baseIri,String sourceFile,String sourceId,
+        String sourceRelation,long discoveryBytes,String graphPath,String updatePath,boolean writesEnabled,
+        boolean inferenceEnabled,String storePath,int maxQuads,io.euphorya.source.InferenceProfile inferenceProfile,String enrichmentFile,List<String> sourceKeyColumns,int storeCacheMiB){
+        this(host,port,contextPath,queryPath,formPath,loadPath,timeoutSeconds,memoryBytes,maxRequestBytes,maxResponseBytes,
+            maxConcurrentQueries,displayQueryPlan,baseIri,sourceFile,sourceId,sourceRelation,discoveryBytes,graphPath,updatePath,
+            writesEnabled,inferenceEnabled,storePath,maxQuads,inferenceProfile,enrichmentFile,sourceKeyColumns,storeCacheMiB,"mvstore",true,5000,25);
+    }
     private static final Set<String> KEYS = Set.of("server.host", "server.port", "server.context-path",
             "server.query-path", "server.form-path", "server.load-path", "query.timeout-seconds", "query.memory-bytes",
             "server.max-request-bytes", "server.max-response-bytes", "server.max-concurrent-queries",
             "rya.displayqueryplan", "source.namespace", "source.file", "source.id", "source.relation", "source.discovery-bytes", "server.graph-path", "server.update-path", "store.writes-enabled",
-            "inference.enabled", "inference.profile", "store.path", "store.max-quads", "store.cache-mib", "source.enrichment-file", "source.key-columns");
+            "inference.enabled", "inference.profile", "store.path", "store.max-quads", "store.cache-mib", "store.backend", "store.compaction.enabled", "store.compaction.idle-ms", "store.compaction.slice-ms", "source.enrichment-file", "source.key-columns");
     public ServerConfiguration {
         if (host == null || host.isBlank()) throw new IllegalArgumentException("server.host is required");
         range(port, 0, 65535, "server.port");
@@ -75,6 +84,8 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
         if(!enrichmentFile.isBlank()&&sourceFile.isBlank())throw new IllegalArgumentException("Enrichment requires source.file");
         range(maxQuads,0,Integer.MAX_VALUE,"store.max-quads");
         range(storeCacheMiB,1,4096,"store.cache-mib");
+        if(storeBackend==null||!storeBackend.matches("[a-z][a-z0-9-]*"))throw new IllegalArgumentException("Invalid store.backend");
+        range(compactionIdleMillis,1,3600000,"store.compaction.idle-ms");range(compactionSliceMillis,1,1000,"store.compaction.slice-ms");
         if (sourceId == null || sourceId.isBlank() || sourceRelation == null || sourceRelation.isBlank())
             throw new IllegalArgumentException("Source id and relation are required");
     }
@@ -115,7 +126,7 @@ public record ServerConfiguration(String host, int port, String contextPath, Str
                 properties.getProperty("server.graph-path", "/statements"), properties.getProperty("server.update-path", "/update"),
                 flag(properties,"store.writes-enabled",true), flag(properties,"inference.enabled",true),
                 properties.getProperty("store.path",""), (int)number(properties,"store.max-quads",0),
-                io.euphorya.source.InferenceProfile.parse(properties.getProperty("inference.profile","rdfs")),properties.getProperty("source.enrichment-file",""),parseKeyColumns(properties.getProperty("source.key-columns","")),(int)number(properties,"store.cache-mib",64));
+                io.euphorya.source.InferenceProfile.parse(properties.getProperty("inference.profile","rdfs")),properties.getProperty("source.enrichment-file",""),parseKeyColumns(properties.getProperty("source.key-columns","")),(int)number(properties,"store.cache-mib",64),properties.getProperty("store.backend","mvstore"),flag(properties,"store.compaction.enabled",true),(int)number(properties,"store.compaction.idle-ms",5000),(int)number(properties,"store.compaction.slice-ms",25));
     }
     private static List<String> parseKeyColumns(String value) {
         return value.isBlank()?List.of():Arrays.stream(value.split(",",-1)).map(String::trim).toList();

@@ -73,4 +73,20 @@ class MvStoreTest {
             try(var store=new MvStoreKeyValueStore(file);var tx=store.begin(READ)){assertEquals(4,tx.rangeCardinality(new byte[]{0},new byte[]{(byte)255}).orElseThrow());}
         }
     }
+    @Test void lazyCompactionReclaimsChurnWithoutChangingCommittedValues() throws Exception {
+        var file=directory.resolve("compact.mv");
+        var config=new io.euphorya.storage.StorageConfig(file,8,new io.euphorya.storage.MaintenancePolicy(true,100,25));
+        try(var store=new MvStoreKeyValueStore(config)) {
+            for(int generation=0;generation<30;generation++)try(var tx=store.begin(WRITE)) {
+                for(int key=0;key<2000;key++){byte[] value=new byte[128];java.util.Arrays.fill(value,(byte)generation);tx.put(java.nio.ByteBuffer.allocate(4).putInt(key).array(),value);}tx.commit();
+            }
+            long initial=java.nio.file.Files.size(file);
+            long until=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+            while((java.nio.file.Files.size(file)>=initial||store.maintenanceStats().steps()==0)&&System.nanoTime()<until)Thread.sleep(25);
+            assertTrue(java.nio.file.Files.size(file)<initial,"Idle compaction should reclaim obsolete pages");
+            assertTrue(store.maintenanceStats().steps()>0);assertEquals(0,store.maintenanceStats().failures());
+            try(var tx=store.begin(READ)){assertEquals(29,tx.get(java.nio.ByteBuffer.allocate(4).putInt(1999).array()).orElseThrow()[0]);}
+        }
+        try(var store=new MvStoreKeyValueStore(file);var tx=store.begin(READ)){assertEquals(29,tx.get(java.nio.ByteBuffer.allocate(4).putInt(0).array()).orElseThrow()[0]);}
+    }
 }

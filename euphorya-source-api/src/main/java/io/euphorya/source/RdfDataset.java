@@ -15,6 +15,13 @@ public interface RdfDataset {
      */
     default PlanningVersion planningVersion(java.util.List<LogicalPlan.Match> patterns) { return planningVersion(); }
     ScanSource source(LogicalPlan.Match pattern);
+    /** Metadata-only ordered access. Returned rows must cover every match satisfying the supplied
+     * filters and be ordered exactly by the requested keys. Callers retain all residual filters.
+     * Unsupported ordering/filters return empty; providers must never build indexes here.
+     */
+    default java.util.Optional<ScanSource> orderedSource(LogicalPlan.Match pattern,
+            java.util.List<io.euphorya.algebra.SolutionModifier.Key> keys,
+            java.util.List<io.euphorya.algebra.RdfExpression> filters) {return java.util.Optional.empty();}
     /** A distinct normalized text access path; a provider can expose postings and selectivity here. */
     default ScanSource textSource(TextMatch match) {return match.fallback(this);}
 }

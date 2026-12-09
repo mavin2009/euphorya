@@ -24,10 +24,17 @@ public final class MvStoreKeyValueStore extends LockedKeyValueStore {
             else {legacy=null;binary=opened.openMap("bytes-v1",new MVMap.Builder<byte[],byte[]>()
                     .keyType(org.h2.mvstore.type.ByteArrayDataType.INSTANCE).valueType(org.h2.mvstore.type.ByteArrayDataType.INSTANCE));}
             opened.commit(); store = opened;
+            startMaintenance(config.maintenance());
         } catch (RuntimeException e) {
             if (opened != null) try { opened.closeImmediately(); } catch (RuntimeException cleanup) { e.addSuppressed(cleanup); }
             throw new StorageException("Cannot open MVStore", e);
         }
+    }
+    @Override public Map<String,Long> diagnostics(){try(var ignored=begin(Mode.READ)){return Map.of("file.bytes",store.getFileStore().size(),"chunks.live-percent",(long)store.getFileStore().getChunksFillRate());}}
+    @Override protected boolean compactStep(int millis,java.util.function.BooleanSupplier cancelled){
+        if(cancelled.getAsBoolean()||store.getFileStore().getChunksFillRate()>=80)return false;
+        store.compactFile(millis);store.sync();
+        return store.getFileStore().getChunksFillRate()<80;
     }
     protected BackendTransaction openTransaction(Mode mode) {
         return new BackendTransaction() {

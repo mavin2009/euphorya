@@ -1,6 +1,7 @@
 package io.euphorya.rdf.store.internal.index;
 
 import io.euphorya.model.*;
+import io.euphorya.rdf.store.internal.RdfCodec;
 import io.euphorya.source.*;
 import io.euphorya.storage.KeyValueStore;
 import java.nio.ByteBuffer;
@@ -20,9 +21,10 @@ public final class IndexedMutation implements AutoCloseable {
     private final LinkedHashMap<StatKey,IndexStatistics> stats=new LinkedHashMap<>(16,.75f,true);
     private final int statLimit,chunkLimit;
     private boolean changed;
+    private final boolean lexical,covering;
     public IndexedMutation(KeyValueStore.Transaction tx,Metadata metadata,long maxQuads,QueryBudget budget){
         if(budget.memoryBytes()<4096)throw new RdfGraphStore.LimitExceeded("Write budget too small");
-        this.tx=tx;this.metadata=metadata;this.maxQuads=maxQuads;this.budget=budget;dictionary=new TermDictionary(tx,budget);
+        this.tx=tx;var format=tx.get(FORMAT).orElseThrow();covering=Arrays.equals(format,new byte[]{4});lexical=covering||Arrays.equals(format,new byte[]{3});this.metadata=metadata;this.maxQuads=maxQuads;this.budget=budget;dictionary=new TermDictionary(tx,budget);
         statLimit=(int)Math.max(1,Math.min(8192,budget.memoryBytes()/16/640));chunkLimit=(int)Math.max(1,Math.min(1024,budget.memoryBytes()/16/256));
     }
     private long graphId(Optional<Term.Iri> graph,boolean create){return graph.map(g->create?dictionary.intern(g,metadata):dictionary.find(g)).orElse(0L);}
@@ -46,14 +48,23 @@ public final class IndexedMutation implements AutoCloseable {
     private void add(long[] quad){
         budget.check();if(tx.get(indexKey(0,quad)).isPresent())return;
         if(maxQuads>0&&metadata.quads>=maxQuads)throw new RdfGraphStore.LimitExceeded("Native quad quota exceeded");
-        ensureGraph(quad[0]);for(int order=0;order<ORDERS.length;order++)tx.put(indexKey(order,quad),new byte[0]);
+        ensureGraph(quad[0]);
+        byte[] payload=covering?RdfCodec.quad(new Quad(quad[0]==0?Optional.empty():Optional.of(dictionary.term(quad[0])),dictionary.term(quad[1]),(Term.Iri)dictionary.term(quad[2]),dictionary.term(quad[3]))):new byte[0];
+        // Cover graph/subject and graph/predicate scans; keep the other four permutations compact.
+        for(int order=0;order<ORDERS.length;order++)tx.put(indexKey(order,quad),order<2?payload:new byte[0]);
+        if(lexical){var key=lexicalKey(quad);if(key!=null)tx.put(key,indexKey(0,quad));}
         metadata.quads=Math.incrementExact(metadata.quads);updateStatistics(quad,true);changed=true;
     }
     private void remove(long[] quad){
         budget.check();for(long value:quad)if(value<0)return;
         if(tx.get(indexKey(0,quad)).isEmpty())return;
         for(int order=0;order<ORDERS.length;order++)tx.delete(indexKey(order,quad));
+        if(lexical){var key=lexicalKey(quad);if(key!=null)tx.delete(key);}
         metadata.quads--;updateStatistics(quad,false);changed=true;
+    }
+    private byte[] lexicalKey(long[] quad){
+        var object=dictionary.term(quad[3]);if(!(object instanceof Term.Iri))return null;
+        return LexicalIndex.key(quad[0],dictionary.term(quad[1]),(Term.Iri)dictionary.term(quad[2]),object);
     }
     private long[] identifiers(Quad quad,boolean create,Long graphOverride){
         budget.check();if(quad.graph().filter(g->!(g instanceof Term.Iri)).isPresent())throw new UnsupportedOperationException("IRI graph names required");

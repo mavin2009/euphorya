@@ -50,7 +50,7 @@ public final class Serve {
             factory=EnrichedSessions.open(config);
         } else if (config.sourceFile().isBlank()) {
             var startup = new QueryBudget(config.memoryBytes(),0,Instant.now().plusSeconds(config.timeoutSeconds()),()->false);
-            var persistence = config.storePath().isBlank() ? null : new MvStoreProvider().open(new StorageConfig(Path.of(config.storePath()),config.storeCacheMiB()));
+            var persistence = config.storePath().isBlank() ? null : io.euphorya.storage.StorageProviders.discover().open(config.storeBackend(),new StorageConfig(Path.of(config.storePath()),config.storeCacheMiB(),new io.euphorya.storage.MaintenancePolicy(config.compactionEnabled(),config.compactionIdleMillis(),config.compactionSliceMillis())));
             var store = NativeStores.open(persistence, config.maxQuads(), startup, config.inferenceProfile());
             factory = new RyaHttpServer.Sessions() {
                 public RyaHttpServer.Session open(QueryBudget budget) {
