@@ -67,13 +67,25 @@ The `web.rya` profile provides a compatibility subset of Apache Rya's paths and 
 | Default endpoint | Behavior |
 |---|---|
 | `GET /web.rya/sparqlQuery.jsp` | Query form |
-| `GET/POST /web.rya/queryrdf` | Supported SPARQL SELECT/ASK; POST accepts form or raw SPARQL |
+| `GET/POST /web.rya/queryrdf` | Supported SPARQL SELECT/ASK/CONSTRUCT; POST accepts form or raw SPARQL |
 | `POST /web.rya/loadrdf` | Atomic RDF document load |
 | `POST /web.rya/update` | Supported SPARQL data/graph updates |
 | `GET/HEAD /web.rya/statements?default` | Read the default graph; use `?graph=IRI` for a named graph |
 | `POST/PUT/DELETE /web.rya/statements?graph=IRI` | Merge, replace, or remove a graph; `?default` is also accepted |
 
-Queries return SPARQL Results XML by default; request JSON with `query.resultformat=json` or the standard `Accept` media type. Loads and graph reads support Turtle, TriG, N-Triples, N-Quads, and RDF/XML. XML external entities and DTDs are disabled. Blank nodes are scoped per document.
+SELECT/ASK queries return SPARQL Results XML by default; request JSON with `query.resultformat=json` or the standard `Accept` media type. Loads and graph reads support Turtle, TriG, N-Triples, N-Quads, and RDF/XML. XML external entities and DTDs are disabled. Blank nodes are scoped per document.
+
+`CONSTRUCT` returns an RDF graph through the same query endpoint. Request `Accept: text/turtle`, `application/n-triples`, or `application/rdf+xml` (N-Quads and TriG are also supported). `query.resultformat=xml` selects RDF/XML for graph results; SELECT/ASK keep their existing result formats.
+
+```sh
+curl -G http://localhost:8080/web.rya/queryrdf \
+  --data-urlencode 'query=CONSTRUCT { ?s <urn:displayName> ?name } WHERE { ?s <urn:name> ?name } LIMIT 100' \
+  -H 'Accept: text/turtle'
+```
+
+The Java API exposes `engine.prepareConstruct(request, budget)` and `engine.construct(request, budget)`; close the returned triple cursor. Templates lower into owned `RdfConstruction` algebra over the ordinary optimized solution plan. Template blank nodes are fresh per solution and execution, invalid/unbound triples are omitted, and duplicate triples are eliminated. ORDER/OFFSET/LIMIT apply before template expansion. Exact deduplication shares the query memory budget and fails explicitly when it is exhausted; disk spill is not implemented. Construct plans can be prepared and reused explicitly; automatic plan/result caching currently applies to tabular queries.
+
+For Cypher, `engine.prepareGraph(request, budget)` / `engine.queryGraph(request, budget)` assemble a detached property graph from `MATCH … RETURN` node/relationship variables, for example `MATCH (a)-[r]->(b) RETURN r`. `PropertyGraphConstruction` preserves entity identities, labels, properties, parallel relationships and the endpoints of returned edges, using the entities already fetched by execution. The result is bounded by the query memory budget during construction and owned by the caller afterward. Scalar property projections remain tabular queries. This is a read-only Java API result mode, not a new Cypher keyword or a write operation. The file CLI accepts SPARQL CONSTRUCT and the `cypher-graph` language mode; HTTP graph construction is SPARQL only.
 
 Updates support **INSERT DATA, DELETE DATA, CREATE, COPY, MOVE, ADD, CLEAR, and DROP**, including multiple operations in one atomic request. Parsing and validation precede mutation. Unsupported operations fail explicitly. HTTP exposes RDF/SPARQL; Cypher is available through the CLI and Java API.
 
@@ -248,9 +260,9 @@ Maven groups the modules into foundation, storage, sources, query, adapters, app
 
 | Area | Current boundary |
 |---|---|
-| SPARQL | SELECT/ASK, BGP, UNION, VALUES/UNDEF, MINUS, conditional OPTIONAL, FILTER/BIND, supported scalar expressions, ordering/top-k, subqueries, DISTINCT/REDUCED, slices, and the data/graph updates listed above |
-| Outstanding SPARQL | Aggregates/GROUP BY/HAVING, EXISTS, property paths, broader scalar functions, FROM/SERVICE, CONSTRUCT/DESCRIBE, and WHERE-based updates |
-| Cypher | Node scans and one fixed relationship, labels/directions, property projection, DISTINCT, and slices; broader clauses, WHERE, multi-hop paths, and writes remain unfinished |
+| SPARQL | SELECT/ASK/CONSTRUCT, BGP, UNION, VALUES/UNDEF, MINUS, conditional OPTIONAL, FILTER/BIND, supported scalar expressions, ordering/top-k, subqueries, DISTINCT/REDUCED, slices, and the data/graph updates listed above |
+| Outstanding SPARQL | Aggregates/GROUP BY/HAVING, EXISTS, property paths, broader scalar functions, FROM/SERVICE, DESCRIBE, and WHERE-based updates |
+| Cypher | Node scans and one fixed relationship, labels/directions, property projection, read-only graph results, DISTINCT, and slices; broader clauses, WHERE, multi-hop paths, and writes remain unfinished |
 | Inference | Opt-in graph-local RDFS and `owl2-rl-core`; inference is budgeted, recomputed, and not persisted |
 | OWL boundary | Selected sameAs, equivalence, property-characteristic and contradiction rules; full OWL 2 RL, restrictions, lists, keys, imports, datatype entailment, and axiomatic triples remain unsupported |
 | Resource control | Bounded caches/admission and accounted execution state; spill is unimplemented, and memory accounts do not measure total JVM/native RSS |
@@ -260,7 +272,7 @@ Unsupported constructs fail explicitly. Inferred queries use `query.infer=true`;
 
 ## Verification and provenance
 
-The latest local run passed **548 Java tests and nine Python gate tests**, including RocksDB-backed three-node HTTP/consensus failover and recovery. Coverage includes selected pinned W3C/openCypher cases, generated and targeted SPARQL comparisons against Jena, source/result-bag oracles, optimization-on/off comparisons, cancellation/cleanup, storage fault injection, cache pressure, and HTTP lifecycle tests. These are partial compatibility and correctness evidence, not independent standards certification or a production performance guarantee.
+The latest local run passed **565 Java tests and nine Python gate tests**, including RocksDB-backed three-node HTTP/consensus failover and recovery. Coverage includes selected pinned W3C/openCypher cases, generated and targeted SPARQL comparisons against Jena, source/result-bag oracles, optimization-on/off comparisons, cancellation/cleanup, storage fault injection, cache pressure, and HTTP lifecycle tests. These are partial compatibility and correctness evidence, not independent standards certification or a production performance guarantee.
 
 Reusable HA tests live under `euphorya-cluster/src/test/`. Cloud fault runners require explicit disposable endpoints and a caller-supplied control executable; they do not provision infrastructure implicitly. Benchmark outputs and operational reports remain local build artifacts.
 

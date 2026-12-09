@@ -114,15 +114,32 @@ public final class RyaHttpServer implements AutoCloseable {
                 applyUpdate(exchange, query, budget); return;
             }
             String requested = parameters.get("query.resultformat");
+            boolean construct = io.euphorya.sparql.SparqlFrontend.isConstruct(query, config.baseIri());
             Format format;
-            if (requested == null) format = negotiated(exchange.getRequestHeaders().getFirst("Accept"));
+            if (construct) {
+                String media;
+                if (requested == null) media = negotiatedMedia(exchange.getRequestHeaders().getFirst("Accept"),
+                        List.of("application/n-triples", "text/turtle", "application/rdf+xml", "application/n-quads", "application/trig"));
+                else {
+                    try { media = RdfDocuments.mediaType(requested.equalsIgnoreCase("xml") ? "rdfxml" : requested); }
+                    catch (UnsupportedOperationException failure) { throw new HttpFailure(406, "CONSTRUCT requires an RDF graph response format"); }
+                }
+                format = new Format(false, media);
+            } else if (requested == null) format = negotiated(exchange.getRequestHeaders().getFirst("Accept"));
             else if (requested.equalsIgnoreCase("json")) format = new Format(true, "application/json");
             else if (requested.equalsIgnoreCase("xml")) format = new Format(false, "text/xml");
             else throw new HttpFailure(406, "Use XML or JSON query results");
             byte[] body;
             try (var session = sessions.open(budget)) {
                 var engine=session.engine(infer);
-                if(io.euphorya.sparql.SparqlFrontend.isAsk(query,config.baseIri())) {
+                if (construct) {
+                    var prepared = engine.prepareConstruct(QueryRequest.sparql(query, config.baseIri()), budget);
+                    if (config.displayQueryPlan()) System.getLogger(RyaHttpServer.class.getName()).log(System.Logger.Level.INFO,
+                            "CONSTRUCT over " + Explain.text(prepared.solutions().plan().root()));
+                    try (var triples = prepared.execute(budget)) {
+                        body = RdfDocuments.write(triples, format.media(), config.maxResponseBytes(), budget::check);
+                    }
+                } else if(io.euphorya.sparql.SparqlFrontend.isAsk(query,config.baseIri())) {
                     body=SparqlResults.writeBoolean(engine.ask(QueryRequest.sparql(query,config.baseIri()),budget),
                             budget,format.json(),config.maxResponseBytes());
                 } else {

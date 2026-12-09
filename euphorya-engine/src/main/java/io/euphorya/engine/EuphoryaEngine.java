@@ -116,6 +116,33 @@ public final class EuphoryaEngine {
         }
     }
     public boolean ask(QueryRequest request,QueryBudget budget) { return prepareAsk(request,budget).execute(budget); }
+    /** Graph construction runs after the same costed solution algebra used by SELECT. */
+    public PreparedConstruct prepareConstruct(QueryRequest request, QueryBudget budget) {
+        budget.check();
+        if (dataset == null) throw new UnsupportedOperationException("Attach an RDF dataset to execute CONSTRUCT");
+        if (request.text().length() > 65_536) throw new IllegalArgumentException("Query text exceeds 65536 characters");
+        try (var permit = admission.acquire(budget::check)) {
+            var construction = new SparqlFrontend().parseConstruct(request);
+            var syntax = QueryTemplate.of(construction.input());
+            var version = dataset.planningVersion(syntax.rdfPatterns());
+            var compiled = new SelectCompiler().compile(syntax.parsed(), dataset, PlannerOptions.defaults(budget.memoryBytes()), budget);
+            budget.check(); requireStablePlanningVersion(version, dataset.planningVersion(syntax.rdfPatterns()));
+            return new PreparedConstruct(compiled, construction.template());
+        }
+    }
+    public io.euphorya.runtime.ConstructExecution construct(QueryRequest request, QueryBudget budget) {
+        return prepareConstruct(request, budget).execute(budget);
+    }
+    /** Cypher MATCH … RETURN entity variables as a graph, with all returned edge endpoints included. */
+    public PreparedPropertyGraph prepareGraph(QueryRequest request, QueryBudget budget) {
+        budget.check();
+        if (request.text().length() > 65_536) throw new IllegalArgumentException("Query text exceeds 65536 characters");
+        new PropertyGraphConstruction(template(request, budget).parsed());
+        return new PreparedPropertyGraph(prepareCypher(request, budget));
+    }
+    public io.euphorya.runtime.PropertyGraphResult queryGraph(QueryRequest request, QueryBudget budget) {
+        return prepareGraph(request, budget).execute(budget);
+    }
     private QueryTemplate template(QueryRequest request, QueryBudget budget) {
         var result = templates.get(request, () -> {
             var parsed = QueryTemplate.of(parse(request));

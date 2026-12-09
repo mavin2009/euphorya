@@ -6,6 +6,26 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SparqlFrontendTest {
     private final SparqlFrontend frontend = new SparqlFrontend();
+    @Test void constructLowersTemplatesSeparatelyFromSolutionModifiers() {
+        var construction = frontend.parseConstruct(QueryRequest.sparql(
+                "PREFIX x:<urn:> CONSTRUCT {_:b x:p ?s; x:q ?s} WHERE {?s ?p ?o} ORDER BY ?s LIMIT 2", "urn:base:"));
+        assertEquals(2, construction.template().size());
+        assertInstanceOf(RdfConstruction.Value.Blank.class, construction.template().getFirst().subject());
+        assertEquals(construction.template().getFirst().subject(), construction.template().getLast().subject());
+        var projected = assertInstanceOf(LogicalPlan.Project.class, construction.input().plan());
+        assertEquals(java.util.List.of("s"), projected.variables());
+        var sliced = assertInstanceOf(LogicalPlan.Slice.class, projected.input());
+        assertEquals(2, sliced.limit()); assertInstanceOf(LogicalPlan.Order.class, sliced.input());
+    }
+    @Test void constructDetectionDoesNotMatchCommentsStringsOrIris() {
+        for (String query : java.util.List.of("# CONSTRUCT {}\nSELECT * WHERE {}", "SELECT * WHERE {BIND('CONSTRUCT' AS ?x)}",
+                "SELECT * WHERE {<urn:CONSTRUCT> ?p ?o}")) assertFalse(SparqlFrontend.isConstruct(query, "urn:base:"));
+        assertTrue(SparqlFrontend.isConstruct("# comment\nPREFIX x:<urn:> cOnStRuCt WHERE {?s ?p ?o}", "urn:base:"));
+        assertTrue(frontend.parseConstruct(QueryRequest.sparql("CONSTRUCT { # empty\n } WHERE {?s ?p ?o}", "urn:base:")).template().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> frontend.parseConstruct(QueryRequest.sparql("CONSTRUCT {", "urn:base:")));
+        assertThrows(UnsupportedOperationException.class, () -> frontend.parseConstruct(QueryRequest.sparql(
+                "CONSTRUCT {?s ?p ?o} FROM <urn:g> WHERE {?s ?p ?o}", "urn:base:")));
+    }
     @Test void normalizesRepeatedVariablesAndPreservesExplicitFilters() {
         for(String query:java.util.List.of("SELECT ?s WHERE {?s <urn:p> ?s}","SELECT ?s WHERE {?s ?p ?s}")) {
             var project=assertInstanceOf(LogicalPlan.Project.class,frontend.parse(query,"urn:base:"));

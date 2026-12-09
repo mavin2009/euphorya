@@ -8,6 +8,9 @@ import org.antlr.v4.runtime.*;
 
 /** openCypher M23 grammar generates Java; only the explicit lowering subset is accepted. */
 public final class CypherFrontend implements QueryFrontend {
+    public PropertyGraphConstruction parseGraph(QueryRequest request) {
+        return new PropertyGraphConstruction(parse(request));
+    }
     @Override public QueryLanguage language() { return QueryLanguage.OPENCYPHER_9; }
     @Override public ParsedQuery parse(QueryRequest request) {
         if (request.language() != language()) throw new IllegalArgumentException("Cypher frontend requires Cypher request");

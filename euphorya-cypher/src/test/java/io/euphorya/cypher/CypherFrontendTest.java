@@ -7,6 +7,12 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CypherFrontendTest {
+    @Test void graphResultLoweringKeepsEntitiesAndRejectsScalarColumns() {
+        var graph = frontend.parseGraph(QueryRequest.cypher("MATCH (a)-[r]->(b) RETURN DISTINCT r AS edge, a LIMIT 2", "g"));
+        assertInstanceOf(LogicalPlan.Slice.class, graph.input().plan());
+        assertThrows(IllegalArgumentException.class, () -> frontend.parseGraph(QueryRequest.cypher("MATCH (n) RETURN n.name", "g")));
+        assertThrows(UnsupportedOperationException.class, () -> frontend.parseGraph(QueryRequest.cypher("CREATE (n) RETURN n", "g")));
+    }
     @Test void anonymousNodesCannotCaptureOrExposeUserVariables() {
         var project=(LogicalPlan.GraphProject)parse("MATCH (__euphorya_anonymous_0)-[r]->() RETURN __euphorya_anonymous_0, r");
         var pattern=((LogicalPlan.PropertyMatch)project.input()).pattern();

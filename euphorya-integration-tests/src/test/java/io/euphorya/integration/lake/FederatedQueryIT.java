@@ -36,6 +36,26 @@ class FederatedQueryIT {
         var connector=new CsvConnector();return Map.of(new FederatedSession.Table("people","people"),connector.table(directory.resolve("people.csv"),PEOPLE),new FederatedSession.Table("edges","edges"),connector.table(directory.resolve("edges.csv"),EDGES));
     }
     static List<QueryRow> results(EuphoryaEngine engine,QueryRequest query){try(var execution=engine.query(query,budget())){var rows=new ArrayList<QueryRow>();execution.forEachRemaining(rows::add);assertEquals(execution.metrics().count(CURSORS_OPENED),execution.metrics().count(CURSORS_CLOSED));assertEquals(0,execution.metrics().retainedBytes());return rows;}}
+    @Test void graphConstructionJoinsCsvAndNativeDataWithoutWrites() throws Exception {
+        var tables = csv();
+        var nativeData = new MemoryRdfDataset("default", List.of(Quad.triple(iri("person:1"), iri("status"), iri("active"))));
+        try (var session = FederatedSession.open(catalog(SourceSpec.Kind.CSV), tables, budget())) {
+            var engine = new EuphoryaEngine(session.rdf("default", nativeData), session.graph("g"));
+            try (var triples = engine.construct(QueryRequest.sparql(
+                    "CONSTRUCT {?p <urn:activeName> ?name} WHERE {?p <urn:name> ?name . ?p <urn:status> <urn:active>}", "urn:base:"), budget())) {
+                assertEquals(Quad.triple(iri("person:1"), iri("activeName"), new Term.Literal("Ada, A", STRING, Optional.empty())), triples.next());
+                assertFalse(triples.hasNext());
+                assertEquals(0, triples.metrics().retainedBytes());
+                assertEquals(triples.metrics().count(CURSORS_OPENED), triples.metrics().count(CURSORS_CLOSED));
+            }
+            var graph = engine.queryGraph(QueryRequest.cypher("MATCH (a:Person)-[r:KNOWS]->(b:Person) RETURN r", "g"), budget());
+            assertEquals(3, graph.edges().size()); assertEquals(2, graph.nodes().size());
+            assertTrue(graph.nodes().stream().anyMatch(n -> new GraphValue.Text("Ada, A").equals(n.properties().get("name"))));
+            assertEquals(graph.metrics().count(CURSORS_OPENED), graph.metrics().count(CURSORS_CLOSED));
+        }
+        assertEquals(1, nativeData.size());
+        assertTrue(Files.readString(directory.resolve("people.csv")).contains("Ada, A"));
+    }
     @Test void csvSupportsBothLanguagesAndNativeExternalJoinWithoutImport() throws Exception {
         var tables=csv();var nativeData=new MemoryRdfDataset("default",List.of(Quad.triple(iri("person:1"),iri("status"),iri("active"))));
         Set<String> files;try(var paths=Files.list(directory)){files=paths.map(p->p.getFileName().toString()).collect(java.util.stream.Collectors.toSet());}

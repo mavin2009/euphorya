@@ -10,6 +10,20 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ProductionCliTest {
     @TempDir Path directory;
+    @Test void fileQueriesReturnRdfAndPropertyGraphsWithoutChangingTheFile() throws Exception {
+        var file = directory.resolve("events.csv"); String csv = "id,value\n1,First\n2,Second\n"; Files.writeString(file, csv);
+        for (String language : List.of("sparql", "cypher-graph")) {
+            String query = language.equals("sparql")
+                    ? "CONSTRUCT {?r <urn:copy> ?v} WHERE {?r <urn:euphorya:lake:file/rows/column/value> ?v}"
+                    : "MATCH (n:rows) RETURN n";
+            var output = new java.io.ByteArrayOutputStream(); var previous = System.out;
+            try { System.setOut(new java.io.PrintStream(output)); Main.main(new String[]{"query-file", file.toString(), language, query}); }
+            finally { System.setOut(previous); }
+            assertTrue(output.toString().contains("First")); assertTrue(output.toString().contains("Second"));
+            if (language.equals("sparql")) assertEquals(2, io.euphorya.rdf.io.RdfDocuments.parse(output.toByteArray(), "ntriples", "urn:base:", 1 << 20, 10, () -> {}).size());
+        }
+        assertEquals(csv, Files.readString(file));
+    }
     @Test void fileQueriesAcceptExplicitKeysInBothLanguages() throws Exception {
         var file=directory.resolve("events.csv");Files.writeString(file,"document,revision,value\nA,1,First\nA,2,Second\n");
         for(String language:List.of("sparql","cypher")){

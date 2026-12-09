@@ -47,6 +47,36 @@ class RyaHttpServerTest {
     }
     private static String encoded(String query) { return URLEncoder.encode(query, StandardCharsets.UTF_8); }
 
+    @Test void constructGetAndPostNegotiateRdfAndKeepSelectUnchanged() throws Exception {
+        try (var f = new Fixture(config())) {
+            String query = "CONSTRUCT {?s <urn:copy> ?o} WHERE {?s <urn:p> ?o}";
+            for (String media : List.of("text/turtle", "application/rdf+xml", "application/n-triples")) {
+                var response = f.send(HttpRequest.newBuilder(f.uri("/web.rya/queryrdf"))
+                        .header("Content-Type", "application/sparql-query").header("Accept", media)
+                        .POST(HttpRequest.BodyPublishers.ofString(query)));
+                assertEquals(200, response.statusCode(), response.body());
+                assertTrue(response.headers().firstValue("Content-Type").orElseThrow().startsWith(media));
+                var triples = io.euphorya.rdf.io.RdfDocuments.parse(response.body().getBytes(StandardCharsets.UTF_8),
+                        media, "urn:base:", 1L << 20, 100, () -> {});
+                assertEquals(3, triples.size());
+                assertTrue(triples.stream().allMatch(q -> q.predicate().equals(new Term.Iri("urn:copy"))));
+            }
+            var get = f.get("/web.rya/queryrdf?query=" + encoded(query) + "&query.resultformat=xml");
+            assertEquals(200, get.statusCode()); assertTrue(get.body().contains("rdf:RDF"));
+            assertEquals(200, f.get("/web.rya/queryrdf?query=" + encoded(QUERY)).statusCode());
+            assertEquals(406, f.get("/web.rya/queryrdf?query=" + encoded(query) + "&query.resultformat=json").statusCode());
+            var incompatible = f.send(HttpRequest.newBuilder(f.uri("/web.rya/queryrdf?query=" + encoded(query)))
+                    .header("Accept", "application/sparql-results+json").GET());
+            assertEquals(406, incompatible.statusCode());
+            assertEquals(200, f.get("/web.rya/queryrdf?query=" + encoded("CONSTRUCT {} WHERE {?s ?p ?o}")).statusCode());
+        }
+    }
+    @Test void constructResponseLimitFailsBeforeReturningPartialGraph() throws Exception {
+        try (var f = new Fixture(config("server.max-response-bytes", "64"))) {
+            var response = f.get("/web.rya/queryrdf?query=" + encoded("CONSTRUCT WHERE {?s ?p ?o}"));
+            assertEquals(507, response.statusCode(), response.body());
+        }
+    }
     @Test void legacyGetReturnsValidXmlWithScopedBlankNodesAndLanguageTags() throws Exception {
         try (var f = new Fixture(config())) {
             var response = f.get("/web.rya/queryrdf?query=" + encoded(QUERY)); assertEquals(200, response.statusCode());

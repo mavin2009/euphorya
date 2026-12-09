@@ -10,6 +10,7 @@ import static org.eclipse.rdf4j.query.parser.sparql.ast.SyntaxTreeBuilderConstan
 public final class QuerySyntax {
     private QuerySyntax(){}
     public static ParsedOperation parse(String text,String base){
+        text = ConstructSyntax.normalize(text);
         try{return operation(text,base);}
         catch(MalformedQueryException original){
             // Normalize only lexer-confirmed built-ins followed by NIL. Strings, IRIs, prefixed names

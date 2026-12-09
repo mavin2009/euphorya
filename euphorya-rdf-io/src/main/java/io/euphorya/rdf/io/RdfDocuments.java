@@ -53,14 +53,20 @@ public final class RdfDocuments {
         throw new UnsupportedOperationException("RDF-star terms are not supported");
     }
     public static byte[] write(List<Quad> quads, String format, int maxBytes, Runnable check) {
+        return write(quads.iterator(), format, maxBytes, check);
+    }
+    /** Consumes lazily; the caller owns and closes any source cursor. */
+    public static byte[] write(Iterator<Quad> quads, String format, int maxBytes, Runnable check) {
+        if (maxBytes <= 0) throw new IllegalArgumentException("Positive response byte limit required");
+        check.run();
         var out = new ByteArrayOutputStream() {
             public synchronized void write(int b) { if (count == maxBytes) throw new LimitExceeded(); super.write(b); }
             public synchronized void write(byte[] b, int off, int len) { if (len > maxBytes-count) throw new LimitExceeded(); super.write(b,off,len); }
         };
         var writer = Rio.createWriter(format(format), out); var blanks = new HashMap<Term.BlankNode,BNode>();
         var vf = SimpleValueFactory.getInstance(); writer.startRDF();
-        for (var quad : quads) {
-            check.run();
+        while (quads.hasNext()) {
+            check.run(); var quad = quads.next();
             Resource graph = quad.graph().map(t -> (Resource)value(t, blanks)).orElse(null);
             writer.handleStatement(vf.createStatement((Resource)value(quad.subject(), blanks), (IRI)value(quad.predicate(), blanks), value(quad.object(), blanks), graph));
         }

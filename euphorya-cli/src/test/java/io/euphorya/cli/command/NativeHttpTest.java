@@ -33,6 +33,20 @@ class NativeHttpTest {
         }
         public void close(){server.close();client.close();}
     }
+    @Test void constructUsesNamedGraphInferenceAndDoesNotWriteItsOutput() throws Exception {
+        try (var f = new Fixture("inference.profile", "owl2-rl-core")) {
+            String data = "PREFIX owl:<http://www.w3.org/2002/07/owl#> INSERT DATA {GRAPH <urn:g> {<urn:p> a owl:SymmetricProperty . <urn:a> <urn:p> <urn:b>}}";
+            assertEquals(204, f.request("POST", "/update", "application/sparql-update", data).statusCode());
+            String query = "CONSTRUCT {?s <urn:reversed> ?o} WHERE {GRAPH <urn:g> {?s <urn:p> ?o FILTER(?s = <urn:b>)}}";
+            String path = "/queryrdf?query=" + encode(query) + "&query.infer=";
+            assertEquals("", f.get(path + "false").body());
+            var response = f.get(path + "true"); assertEquals(200, response.statusCode(), response.body());
+            assertTrue(response.body().contains("<urn:b> <urn:reversed> <urn:a>"));
+            var stored = f.get("/statements?graph=urn:g"); assertEquals(200, stored.statusCode());
+            assertFalse(stored.body().contains("urn:reversed"));
+            assertEquals("", f.get("/statements?default").body());
+        }
+    }
     @Test void askReturnsBooleanJsonAndXmlIncludingEmptyPatterns() throws Exception {
         try(var f=new Fixture()){
             for(String format:List.of("json","xml")){

@@ -21,11 +21,13 @@ public final class Main {
             }
             FileQuery.run(args[1], args[2], args[3],keys);
         } else if (args.length == 2 && args[0].equals("parse")) {
-            System.out.println(new EuphoryaEngine().parse(args[1], "urn:euphorya:base:"));
+            if (io.euphorya.sparql.SparqlFrontend.isConstruct(args[1], "urn:euphorya:base:"))
+                System.out.println(new io.euphorya.sparql.SparqlFrontend().parseConstruct(QueryRequest.sparql(args[1], "urn:euphorya:base:")));
+            else System.out.println(new EuphoryaEngine().parse(args[1], "urn:euphorya:base:"));
         } else if (args.length == 2 && args[0].equals("parse-cypher")) {
             System.out.println(new EuphoryaEngine().parse(QueryRequest.cypher(args[1], "default")));
         } else {
-            throw new IllegalArgumentException("Usage: serve [--config file] [--port=8080] [--file=data.csv] [--key=value] | query-file (or query-csv) <file> <sparql|cypher> '<query>' [--key-columns=column[,column...]] | parse 'SELECT ...' | parse-cypher 'MATCH ... RETURN ...'");
+            throw new IllegalArgumentException("Usage: serve [--config file] [--port=8080] [--file=data.csv] [--key=value] | query-file (or query-csv) <file> <sparql|cypher|cypher-graph> '<query>' [--key-columns=column[,column...]] | parse 'SELECT/CONSTRUCT ...' | parse-cypher 'MATCH ... RETURN ...'");
         }
     }
 }

@@ -21,6 +21,33 @@ class NativeGraphIT {
                 new PropertyGraphSource.Edge(id("self"),id("n0"),id("n0"),"KNOWS",Map.of()));
         return new EuphoryaEngine(null,new MemoryPropertyGraph("g",nodes,edges));
     }
+    @Test void returnedRelationshipsAssembleDetachedGraphWithoutRescanning() {
+        var engine = engine();
+        var request = QueryRequest.cypher("MATCH (a:Person)-[r:KNOWS]->(b:Selected) RETURN r AS relationship", "g");
+        var graph = engine.queryGraph(request, budget());
+        assertEquals(2, graph.nodes().size()); assertEquals(3, graph.edges().size());
+        assertTrue(graph.nodes().stream().allMatch(n -> n.properties().containsKey("name")));
+        assertEquals(1, graph.metrics().count(EDGE_LOOKUPS)); assertEquals(4, graph.metrics().count(EXAMINED));
+        assertEquals(3, graph.metrics().count(CONSTRUCTED_EDGES)); assertEquals(2, graph.metrics().count(CONSTRUCTED_NODES));
+        assertEquals(0, graph.metrics().retainedBytes());
+        assertEquals(graph.metrics().count(CURSORS_OPENED), graph.metrics().count(CURSORS_CLOSED));
+        assertEquals(3, engine.queryGraph(request, budget()).edges().size());
+        var nodes = engine.queryGraph(QueryRequest.cypher("MATCH (a:Person)-[r:KNOWS]->(b:Selected) RETURN b", "g"), budget());
+        assertEquals(1, nodes.nodes().size()); assertTrue(nodes.edges().isEmpty());
+        assertEquals("n0", nodes.nodes().getFirst().id().local());
+    }
+    @Test void graphResultsHonorSlicesAndRejectScalarsBeforeOpeningSources() {
+        var engine = engine();
+        var one = engine.queryGraph(QueryRequest.cypher("MATCH (a:Person)-[r:KNOWS]->(b:Selected) RETURN r SKIP 1 LIMIT 1", "g"), budget());
+        assertEquals(1, one.edges().size());
+        var empty = engine.queryGraph(QueryRequest.cypher("MATCH (n:Person) RETURN n LIMIT 0", "g"), budget());
+        assertTrue(empty.nodes().isEmpty()); assertEquals(0, empty.metrics().count(CURSORS_OPENED));
+        assertThrows(IllegalArgumentException.class, () -> engine.prepareGraph(QueryRequest.cypher("MATCH (n) RETURN n.name", "g"), budget()));
+        var prepared = engine.prepareGraph(QueryRequest.cypher("MATCH (n) RETURN n", "g"), budget());
+        assertThrows(IllegalStateException.class, () -> prepared.execute(new QueryBudget(1, 0, Instant.now().plusSeconds(30), () -> false)));
+        assertEquals(1000, prepared.execute(budget()).nodes().size());
+        assertThrows(IllegalStateException.class, () -> prepared.execute(new QueryBudget(8L << 20, 0, Instant.now().plusSeconds(30), () -> true)));
+    }
     @Test void nativeCypherChoosesSelectiveEndAndKeepsParallelRelationships(){
         var engine=engine();var request=QueryRequest.cypher("MATCH (a:Person)-[r:KNOWS]->(b:Selected) RETURN a.name AS name, r, b.missing AS missing","g");
         var prepared=engine.prepareCypher(request,budget());assertEquals("b",prepared.plan().anchor());assertEquals(1,prepared.plan().estimatedAnchorRows());
