@@ -197,6 +197,42 @@ Index responsibilities are distinct:
 
 RocksDB does not persist lake indexes, and Lucene does not index every lake column. Derived enrichment predicates still use residual source filtering. File data stays read-only; when enrichment is configured, RDF writes affect the native reference store only.
 
+### Entity reconciliation before publication
+
+`EntityReconciler` resolves repeated mentions across fields, rows, and documents into canonical entity IRIs before graph publication. It combines disk-backed Lucene candidate retrieval with exact, scheme-qualified identifiers and configurable contextual evidence. Repeated evidence profiles share candidate searches. Names are normalized for Unicode, case and separators; fuzzy candidates support spelling variants without a company-name dictionary or blanket removal of legal suffixes.
+
+Acceptance requires a shared trusted identifier, or sufficient name similarity plus at least two configured context fields. Context fields must represent independent, reliable identity evidence; the score is a heuristic, not a calibrated probability. A recipient and its parent keep their roles and separate identities unless evidence supports their being the same entity. Contradictory evidence, multiple existing entity IRIs within a proposed group, and truncated candidate searches go to review. Component-wide checks prevent a weak intermediate mention from bridging incompatible entities. Name similarity alone never authorizes a merge. A shared trusted identifier can tolerate changed context, such as an address; disputed context is retained on mentions but excluded from canonical evidence. Unexplained abbreviations with corroborating context remain review candidates instead of producing duplicate provisional entities.
+
+Each result retains the original mention, source generation, location, role, candidate evidence and policy version. Accepted mentions point to an existing IRI or one deterministic provisional IRI per supported new group. Mention/provenance nodes remain distinct from organization nodes. The output includes identifier/context evidence for reuse, and emits no `owl:sameAs`. Native RDF facts and knowledge-graph relationships become queryable through the reused entity IRIs. `ReconciledPropertyGraph` exposes the same decisions as `Mention` nodes linked by `REFERS_TO` to `Entity` nodes for Cypher.
+
+The file command discovers CSV or optional Parquet sources, checks the configuration, and emits a complete N-Triples staging graph only after successful reconciliation:
+
+```sh
+bash scripts/euphorya.sh reconcile-file /data/contracts.csv /etc/euphorya/reconciliation.properties
+```
+
+Example configuration (field mappings describe the source schema, not particular companies):
+
+```properties
+entity.namespace=urn:organizations:
+entity.type=urn:Organization
+source.key=contract_id
+source.fields=recipient,parent
+field.recipient.column=recipient_name
+field.recipient.identifier.registration=recipient_registration
+field.recipient.context.website=recipient_website
+field.recipient.context.location=recipient_city
+field.parent.column=parent_name
+field.parent.role=parent recipient
+field.parent.identifier.registration=parent_registration
+field.parent.context.website=parent_website
+field.parent.context.location=parent_city
+```
+
+Optional `reference.path`, `reference.format`, `reference.labels`, `reference.identifier.<scheme>` and `reference.context.<key>` map an existing RDF graph into reference profiles. The CLI accepts a bounded reference document; the Java `ReferenceProfiles.read` API reads a verified imported dataset snapshot and checks its generation before and after reconciliation. `TableMentions` works with CSV, JDBC and Parquet snapshots. Document extractors can submit `EntityMention` records with span locations through the same API; raw PDF extraction and automatic named-entity detection are separate capabilities and are **not** supplied by this feature.
+
+This is an explicit, bounded staging job, not an automatic interceptor on HTTP loads or a distributed identity registry. It leaves source data unchanged and performs no graph writes. Persist accepted canonical profiles and use them as references for subsequent batches; concurrent publishers must serialize identity decisions themselves. Without retained reference state, changed evidence in a later batch can produce different provisional IRIs. `REVIEW_INSUFFICIENT`, `REVIEW_CONFLICT` and `REVIEW_LIMIT` retain candidates but produce no canonical links. Limits cover mentions, distinct profiles, candidate counts, estimated retained state, temporary index disk, response bytes and deadlines; spill and streaming cross-batch clustering are not implemented. In-memory result views are caller-owned after the bounded job completes.
+
 ## Replicated RDF database
 
 `euphorya-cluster` runs **one fully replicated RDF database across three fixed members**. Apache Ratis provides leader election and the durable quorum log. Each replica serves the indexed native engine through the RDF HTTP profile.
@@ -272,7 +308,7 @@ Unsupported constructs fail explicitly. Inferred queries use `query.infer=true`;
 
 ## Verification and provenance
 
-The latest local run passed **565 Java tests and nine Python gate tests**, including RocksDB-backed three-node HTTP/consensus failover and recovery. Coverage includes selected pinned W3C/openCypher cases, generated and targeted SPARQL comparisons against Jena, source/result-bag oracles, optimization-on/off comparisons, cancellation/cleanup, storage fault injection, cache pressure, and HTTP lifecycle tests. These are partial compatibility and correctness evidence, not independent standards certification or a production performance guarantee.
+The latest local run passed **587 Java tests and nine Python gate tests**, including RocksDB-backed three-node HTTP/consensus failover and recovery. Coverage includes selected pinned W3C/openCypher cases, generated and targeted SPARQL comparisons against Jena, source/result-bag oracles, optimization-on/off comparisons, cancellation/cleanup, storage fault injection, cache pressure, and HTTP lifecycle tests. These are partial compatibility and correctness evidence, not independent standards certification or a production performance guarantee.
 
 Reusable HA tests live under `euphorya-cluster/src/test/`. Cloud fault runners require explicit disposable endpoints and a caller-supplied control executable; they do not provision infrastructure implicitly. Benchmark outputs and operational reports remain local build artifacts.
 
